@@ -1,0 +1,17 @@
+# DropIn 리눅스 판에만 있는 말 · 한국어<탭>English
+링크를 붙여 넣으세요 (여러 줄도 됩니다)	Paste links (several lines are fine)
+지금 확인	Check now
+다 끝나면 알림 보내기 (다른 창을 쓰고 있을 때)	Notify me when everything is done (while I use another window)
+다 끝났습니다. 실패한 것이 {0}개 있습니다.	All done. {0} failed.
+받기 · 변환이 다 끝났습니다.	All downloads and conversions are done.
+시스템에 있는 것을 쓰는 중: {0}	Using the one on this system: {0}
+시스템의 {0} 은 쓰지 않습니다 — {1}	Not using {0} from this system: {1}
+너무 오래됐습니다	it is too old
+켜지지 않습니다	it does not start
+ffprobe 가 없습니다	ffprobe is missing
+빠진 기능이 있습니다: {0}	it lacks {0}
+{0} 이(가) 이 배포판에서 켜지지 않습니다. 배포판의 꾸러미로 설치해 보세요.	{0} does not start on this distribution. Try installing your distribution's package.
+쓸 만한 것이 이미 시스템에 있으면 그것을 씁니다. 없는 것은 시작한 뒤 창 위의 '도구 받기' 로 한 번에 받습니다.	If your system already has a suitable one, it is used. Get the rest in one go with 'Get tools' at the top of the window.
+있음	Found
+Wayland 에서는 데스크톱에 따라 이 창이 앞에 있을 때만 복사한 것을 알 수 있습니다. '붙여넣기' 단추는 언제나 됩니다.	On Wayland, some desktops only show copied text to this window while it is in front. The Paste button always works.
+PC 에 있는 것	on this system

@@ -67,19 +67,34 @@ namespace DNCNow
 
     public static class Hw
     {
+#if LINUX
+        /// <summary>그래픽 장치 (/dev/dri/renderD*): 쓸 권한이 있는 첫 번째. 없으면 null</summary>
+        public static string Device { get { try { return Directory.Exists("/dev/dri") ? Directory.GetFiles("/dev/dri", "renderD*").OrderBy(x => x, StringComparer.Ordinal).FirstOrDefault(x => Files.CanUse(x)) : null; } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; } } }
+        /// <summary>장치나 드라이버(커널)가 바뀌면 다시 확인</summary>
+        static string State => "|" + Device + "|" + Environment.OSVersion.Version + "|" + File.Exists("/proc/driver/nvidia/version");
+        public static string[] Pre(string enc) => enc != null && enc.EndsWith("_vaapi") && Device != null ? new[] { "-vaapi_device", Device } : new string[0];
+#else
+        static string State => "";
+        public static string[] Pre(string enc) => new string[0];
+#endif
         /// <summary>실제로 몇 장을 인코딩해 보고 되는 것만 (드라이버 · 세대마다 다르므로). FFmpeg 가 바뀔 때까지 기억</summary>
         public static List<string> Available(CancellationToken ct)
         {
             string ff = Tools.Path_(Tool.Ffmpeg);
-            string sig = ff + "|" + File.GetLastWriteTimeUtc(ff).Ticks;
+            string sig = ff + "|" + File.GetLastWriteTimeUtc(ff).Ticks + State;
             if (Kit.Get("hw.sig") == sig) return Kit.Get("hw.list").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+#if LINUX
+            // 리눅스: NVIDIA · AMD/Intel(VAAPI) · Intel(QSV)
+            var ids = new[] { "h264_nvenc", "h264_vaapi", "h264_qsv", "hevc_nvenc", "hevc_vaapi", "hevc_qsv", "av1_nvenc", "av1_vaapi", "av1_qsv" }.Where(x => x.EndsWith("_nvenc") || Device != null).ToArray();
+#else
             var ids = new[] { "h264_nvenc", "h264_amf", "h264_qsv", "hevc_nvenc", "hevc_amf", "hevc_qsv", "av1_nvenc", "av1_amf", "av1_qsv" };
+#endif
             var ok = ids.AsParallel().AsOrdered().WithDegreeOfParallelism(3).Where(id =>
             {
                 using (var c = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
                     c.CancelAfter(15000);
-                    try { return Proc.Capture(ff, new[] { "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=30:d=0.3", "-pix_fmt", "yuv420p", "-c:v", id, "-f", "null", "-" }, null, out _, out _, c.Token) == 0; }
+                    try { return Proc.Capture(ff, Pre(id).Concat(new[] { "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=30:d=0.3" }).Concat(id.EndsWith("_vaapi") ? new[] { "-vf", "format=nv12,hwupload" } : new[] { "-pix_fmt", "yuv420p" }).Concat(new[] { "-c:v", id, "-f", "null", "-" }).ToArray(), null, out _, out _, c.Token) == 0; }
                     catch (OperationCanceledException) { ct.ThrowIfCancellationRequested(); return false; }
                 }
             }).ToList();
@@ -181,7 +196,7 @@ namespace DNCNow
                 int q = Math.Max(0, Math.Min(2, o.I("quality", 1)));
                 p.Hardware = enc != null;
                 if (enc == null) enc = codec == "h264" ? "libx264" : codec == "hevc" ? "libx265" : codec == "av1" ? "libsvtav1" : codec == "vp9" ? "libvpx-vp9" : codec;
-                vf.Add("format=" + (ten ? (p.Hardware ? "p010le" : "yuv420p10le") : p.Hardware ? "nv12" : "yuv420p"));
+                vf.Add("format=" + (ten ? (p.Hardware ? "p010le" : "yuv420p10le") : p.Hardware ? "nv12" : "yuv420p") + (enc.EndsWith("_vaapi") ? ",hwupload" : "")); a0.InsertRange(0, Hw.Pre(enc));
                 if (map != "[v]") { outA.Add("-vf"); outA.Add(string.Join(",", vf)); }
                 outA.AddRange(new[] { "-c:v", enc });
                 if (sizeMode) { outA.AddRange(new[] { "-b:v", target + "k", "-maxrate", target * 3 / 2 + "k", "-bufsize", target * 2 + "k", "-preset", "medium" }); if (codec == "hevc") outA.AddRange(new[] { "-tag:v", "hvc1" }); }
@@ -265,6 +280,8 @@ namespace DNCNow
                 case "mpeg4": case "wmv2": return new[] { "-q:v", S(2, 4, 8) };
                 case "h264_nvenc": case "hevc_nvenc": case "av1_nvenc": return new[] { "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", enc[0] == 'a' ? S(27, 33, 41) : enc[1] == 'e' ? S(21, 25, 31) : S(19, 23, 28), "-b:v", "0" };
                 case "h264_qsv": case "hevc_qsv": case "av1_qsv": return new[] { "-preset", "slow", "-global_quality", S(19, 23, 29) };
+                case "h264_vaapi": case "hevc_vaapi": return new[] { "-rc_mode", "CQP", "-qp", S(19, 23, 29) };
+                case "av1_vaapi": return new[] { "-rc_mode", "CQP", "-qp", S(80, 110, 150) };
                 case "h264_amf": return new[] { "-usage", "transcoding", "-quality", "quality", "-rc", "cqp", "-qp_i", S(18, 21, 26), "-qp_p", S(20, 23, 28), "-qp_b", S(22, 25, 30) };
                 case "hevc_amf": return new[] { "-usage", "transcoding", "-quality", "quality", "-rc", "cqp", "-qp_i", S(20, 23, 28), "-qp_p", S(22, 25, 30) };
                 default: // av1_amf

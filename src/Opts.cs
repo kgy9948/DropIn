@@ -24,10 +24,18 @@ namespace DNCNow
         public static bool Lossless(string f) => f == "wav" || f == "flac" || f == "alac" || f == "aiff";
         public static readonly (string id, string tpl, string name)[] Names =
         {
+#if LINUX
+            // 리눅스의 이름은 255바이트까지 (한글 한 자가 3바이트): 받는 중에 붙는 꼬리까지 들어가게 바이트로 자름
+            ("title", "%(title).180B", "제목"),
+            ("title-id", "%(title).140B [%(id).40B]", "제목 [영상 ID]"),
+            ("who-title", "%(uploader,channel,creator|).60B - %(title).120B", "올린 사람 - 제목"),
+            ("date-title", "%(upload_date>%Y-%m-%d,release_date>%Y-%m-%d|)s %(title).160B", "날짜 제목"),
+#else
             ("title", "%(title).120s", "제목"),
             ("title-id", "%(title).110s [%(id).40s]", "제목 [영상 ID]"),
             ("who-title", "%(uploader,channel,creator|).40s - %(title).90s", "올린 사람 - 제목"),
             ("date-title", "%(upload_date>%Y-%m-%d,release_date>%Y-%m-%d|)s %(title).100s", "날짜 제목"),
+#endif
         };
 
         /// <summary>"90" · "1:30" · "1:02:03.5" → 초. 비었으면 null</summary>

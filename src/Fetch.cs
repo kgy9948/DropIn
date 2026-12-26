@@ -53,7 +53,7 @@ namespace DNCNow
         static List<string> Common(string work)
         {
             var a = new List<string> { "--ignore-config", "--encoding", "utf-8", "--no-color", "--newline", "--socket-timeout", "20", "--retries", "5", "--extractor-retries", "2",
-                "--cache-dir", Path.Combine(Kit.Portable ? Kit.DataDir : Path.GetDirectoryName(Tools.Root), "cache") };
+                "--cache-dir", Tools.Cache };
             var js = Tools.Path_(Tool.Deno);
             if (js != null) { a.Add("--js-runtimes"); a.Add(Path.GetFileNameWithoutExtension(js).ToLowerInvariant() + ":" + js); }
             var ff = Tools.Path_(Tool.Ffmpeg);
@@ -158,6 +158,9 @@ namespace DNCNow
                 a.Add("--download-sections"); a.Add("*" + Fmt.N(o.N("start") ?? 0) + "-" + (o.N("end") is double e ? Fmt.N(e) : "inf"));
                 a.Add("--force-keyframes-at-cuts");
             }
+#if LINUX
+            if (Files.Strict(work)) a.Add("--windows-filenames");   // 저장할 디스크가 Windows 이름만 받을 때 (USB 등)
+#endif
             string tpl = Fmt.Names.FirstOrDefault(x => x.id == o.S("name")).tpl ?? Fmt.Names[0].tpl;
             if (o.I("plindex") > 0) tpl = o.I("plindex").ToString("000") + " - " + tpl;
             if (o.B("multi")) tpl = "%(playlist_index|)s - " + tpl;

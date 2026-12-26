@@ -22,6 +22,7 @@
     <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DefaultItemExcludes>$(DefaultItemExcludes);linux/**</DefaultItemExcludes><!-- 리눅스 판의 파일 · 빌드 결과가 참조로 섞이지 않게 -->
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

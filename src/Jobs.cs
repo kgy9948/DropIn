@@ -41,12 +41,15 @@ namespace DNCNow
                 return Opt.S("pltitle").Length > 0 && Opt.B("plfolder") ? Path.Combine(d, Files.Safe(Opt.S("pltitle"), 80)) : d;
             }
         }
-        public void Touch() => Interlocked.Increment(ref Jobs.Version);
+        public void Touch() => Jobs.Bump();
     }
 
     public static class Jobs
     {
         public static int Version;
+        /// <summary>목록이 바뀜 (어느 스레드에서나). 화면이 되풀이해 묻지 않아도 되게</summary>
+        public static event Action Moved;
+        internal static void Bump() { Interlocked.Increment(ref Version); Moved?.Invoke(); }
         static readonly List<Job> _all = new List<Job>();
         static readonly object Lock = new object();
         public static event Action AllDone;
@@ -89,7 +92,7 @@ namespace DNCNow
         }
         public static void CancelAll() { foreach (var j in List(false).Concat(List(true)).Where(x => x.Active)) Cancel(j); }
 
-        static void Changed() { Interlocked.Increment(ref Version); SaveSoon(); Pump(); }
+        static void Changed() { Bump(); SaveSoon(); Pump(); }
 
         // ── 돌리기 ──
         public static void Pump()
@@ -124,7 +127,7 @@ namespace DNCNow
             catch (Exception ex)
             {
                 var b = ex.GetBaseException();
-                j.Error = b is IOException && (b.HResult & 0xFFFF) == 112 ? "저장할 드라이브에 남은 공간이 없습니다." : b is UnauthorizedAccessException ? "저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요." : b.Message;
+                j.Error = b is IOException && ((b.HResult & 0xFFFF) == 112 || Path.DirectorySeparatorChar == '/' && (b.HResult & 0xFFFF) == 28) ? "저장할 드라이브에 남은 공간이 없습니다." : b is UnauthorizedAccessException ? "저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요." : b.Message;
                 j.ErrorDetail = b.GetType().Name + ": " + b.Message;
             }
             if (st == JobState.Failed && j.Cts.IsCancellationRequested) st = JobState.Cancelled;
@@ -229,7 +232,7 @@ namespace DNCNow
                     if (j.State == JobState.Ready && !j.Convert) { j.State = JobState.Cancelled; Clean(j); }   // 고르던 재생목록
                     _all.Add(j);
                 }
-                Interlocked.Increment(ref Version);
+                Bump();
             }
             catch (Exception ex) { Kit.Log("대기열 읽기 실패: " + ex.Message); }
         }

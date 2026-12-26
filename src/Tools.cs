@@ -28,6 +28,7 @@ namespace DNCNow
 
         static string _root;
         public static string Root => _root ?? (_root = Kit.Portable ? Path.Combine(Kit.DataDir, "tools") : Path.Combine(Kit.Moved(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Kit.Meta.Name), "tools"));
+        public static string Cache => Path.Combine(Kit.Portable ? Kit.DataDir : Path.GetDirectoryName(Root), "cache");
         static string Dir(Tool t) => Path.Combine(Root, t == Tool.YtDlp ? "yt-dlp" : t == Tool.Ffmpeg ? "ffmpeg" : "deno");
         static string Exe(Tool t) => Path.Combine(Dir(t), t == Tool.YtDlp ? "yt-dlp.exe" : t == Tool.Ffmpeg ? "ffmpeg.exe" : "deno.exe");
 

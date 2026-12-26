@@ -3,10 +3,11 @@
 ## 1.2.1 (2026-12-25) — 창 크기와 업데이트 고침 · Window size and update fixes
 - 받는 동안 창을 최소화하거나 최대화했다가 되돌리면 그때마다 창이 길어지던 문제를 고쳤습니다
 - 앱 안에서 업데이트하면 지금 쓰는 DropIn 이 그 자리에서 바뀝니다. 모든 사용자용으로 폴더를 직접 골라 설치했을 때 사용자 폴더에 하나 더 깔리고 쓰던 것은 옛 버전으로 남던 문제를 고쳤습니다
-
+- **리눅스 판이 나왔습니다 (첫 버전).** 받기 · 변환 · 대기열 · 명령줄이 Windows 판과 같습니다. AppImage · deb · rpm · pacman · tar.gz, x64 와 arm64. yt-dlp · FFmpeg 이 시스템에 있고 충분히 새 것이면 그것을 쓰고, 아니면 공식 배포처에서 받아 확인한 뒤 내 폴더에 둡니다 (관리자 권한 없음). 리눅스 판에 없는 것: 포터블 표시 파일(`portable.txt`), AMD AMF 인코더(대신 VAAPI). 자세한 것은 [linux/README.md](linux/README.md)
 ---
 - The window no longer gets taller each time you minimise or maximise it and bring it back
 - Updating from inside the app now replaces the DropIn you use. If it was installed for all users in a folder of your choice, a second copy went into your user folder and the one in use stayed old
+- **There is a Linux version now (first release).** Downloads, conversion, the queue and the command line work as on Windows. AppImage, deb, rpm, pacman and tar.gz, for x64 and arm64. If your system has yt-dlp and FFmpeg and they are new enough, those are used; otherwise they come from the official releases, are checked, and stay in your own folder (no root). Not on Linux: the `portable.txt` file, and the AMD AMF encoder (VAAPI instead). Details: [linux/README.md](linux/README.md)
 
 ## 1.2.0 (2026-12-25) — 새 이름 DropIn · New name: DropIn
 - **DNCNow 의 이름이 DropIn 으로 바뀌었습니다.** 설정과 기록은 그대로 이어집니다. 옛 명령 `dncnow` 도 계속 쓸 수 있습니다

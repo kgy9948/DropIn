@@ -2,8 +2,8 @@
 
 (옛 이름: DNCNow · formerly DNCNow)
 
-**링크로 영상 · 음원을 받고, 가진 파일을 다른 형식으로 바꾸는 Windows 앱 — Download aNd Convert.**
-**Download video and audio from links, and convert your files. For Windows 10 / 11.**
+**링크로 영상 · 음원을 받고, 가진 파일을 다른 형식으로 바꾸는 앱 — Download aNd Convert. Windows · 리눅스.**
+**Download video and audio from links, and convert your files. For Windows 10 / 11 and Linux ([linux/README.md](linux/README.md)).**
 
 **[🌐 웹사이트 · Website](https://kgy9948.github.io/DropIn/)** · [다운로드 · Download](../../releases/latest)
 
@@ -62,7 +62,7 @@ dropin tools [install|update]
 ```
 dotnet build -c Release
 ```
-.NET Framework 4.8 (Windows 10 / 11 에 들어 있음). `src/Kit` 은 Now 시리즈 공용 코드입니다.
+.NET Framework 4.8 (Windows 10 / 11 에 들어 있음). `src/Kit` 은 Now 시리즈 공용 코드입니다. 리눅스 판은 `linux/` (.NET 10 + Avalonia)이고 받기 · 변환 · 대기열 · 명령줄은 `src/` 의 같은 파일을 씁니다.
 
 ---
 

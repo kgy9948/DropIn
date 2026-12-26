@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 리눅스 판 (x64 · arm64). 받기 · 변환 · 대기열 · 명령줄은 ../src 와 같은 파일, 화면 · 도구 · 실행은 여기. 만들기: bash NowKit/Linux/build.sh _wt/DNCNow -->
+  <PropertyGroup><NowApp>DropIn</NowApp><NowCmd>dropin</NowCmd><NowWin>../DropIn.csproj</NowWin><NowNotices>THIRD-PARTY.txt</NowNotices></PropertyGroup>
+  <Import Project="Kit/NowKit.props" />
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys><!-- 오류 문장이 그대로 보이게 -->
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/BootScene.cs;../src/Conv.cs;../src/Fetch.cs;../src/Jobs.cs;../src/Opts.cs;../src/Command.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="../src/i18n_en.tsv" LogicalName="i18n_en.tsv" />
+    <PackageReference Include="SharpCompress" Version="1.0.0" /><!-- xz 를 풀 때 (시스템에 xz 가 없으면) -->
+  </ItemGroup>
+</Project>
