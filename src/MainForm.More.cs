@@ -55,7 +55,7 @@ namespace DNCNow
         public static string Notices() { using (var r = new StreamReader(typeof(MainForm).Assembly.GetManifestResourceStream("notices.txt"), Encoding.UTF8)) return r.ReadToEnd(); }
         void ShowNotices() => Dialogs.Custom(this, "오픈소스 고지", "DropIn 이 함께 쓰는 도구와 라이선스입니다.", new[] { "닫기" }, b =>
         {
-            var x = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, BackColor = T.Cur.Input, ForeColor = T.Cur.InputText, Font = T.Cur.Font, Width = T.Dpi(640), Height = T.Dpi(420), Text = Notices().Replace("\r", "").Replace("\n", "\r\n") };
+            var x = Area(new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, BackColor = T.Cur.Input, ForeColor = T.Cur.InputText, Font = T.Cur.Font, Width = T.Dpi(640), Height = T.Dpi(420), Text = Notices().Replace("\r", "").Replace("\n", "\r\n") });
             b.Body.Controls.Add(x); b.Shown += (s, e) => x.Select(0, 0);
         }, 700);
 
@@ -109,7 +109,7 @@ namespace DNCNow
             var o = new TCard("알림 · 기록");
             Full(o, Check("다 끝나면 작업 표시줄에서 깜빡이기", "notify", true));
             var cl = new TButton("받기 · 변환 기록 모두 지우기", BtnKind.Normal, "\uE74D");
-            cl.Click += (s, e) => { foreach (bool b in new[] { false, true }) Jobs.Remove(Jobs.List(b).Where(j => !j.Active)); Dialogs.Info(this, "기록을 지웠습니다. 받은 파일은 그대로 있습니다."); };
+            cl.Click += (s, e) => { foreach (bool b in new[] { false, true }) Jobs.Remove(Jobs.List(b).Where(j => !j.Active && j.State != JobState.Paused)); Dialogs.Info(this, "기록을 지웠습니다. 받은 파일과 잠시 멈춘 것은 그대로 있습니다."); };
             Full(o, L.Row(cl));
             Full(o, Rights());
             f.Controls.Add(o);
@@ -123,9 +123,11 @@ namespace DNCNow
             {
                 new Job { Source = "https://example.com/1", Title = "예시 영상 · Sample clip 1", Site = "Youtube", Detail = "MP4 1080p H.264", State = JobState.Done, Outputs = { @"D:\Media\Sample clip 1.mp4" } },
                 new Job { Source = "https://example.com/2", Title = "예시 영상 · Sample clip 2", Site = "Vimeo", State = JobState.Failed, Error = "비공개 영상입니다." },
+                new Job { Source = "https://example.com/5", Title = "예시 강의 · Sample lecture", Site = "Vimeo", Detail = "MP4 720p H.264", State = JobState.Paused, Frac = 0.41 },
                 new Job { Source = "https://example.com/3", Title = "예시 음원 · Sample song", Site = "Soundcloud", Detail = "MP3 320k", State = JobState.Waiting },
                 new Job { Source = "https://example.com/4", Title = "예시 영상 · Sample clip 3", Site = "Youtube", Detail = "MP4 2160p AV1", State = JobState.Running, Stage = "받는 중", Frac = 0.62, Speed = 11.4 * 1048576, Eta = 48 },
                 new Job { Convert = true, Source = @"D:\Media\concert.flac", Title = "concert.flac", Detail = "OGG (Vorbis)", State = JobState.Done, Outputs = { @"D:\Media\concert.ogg" } },
+                new Job { Convert = true, Source = @"D:\Media\live.flac", Title = "live.flac", Detail = "12개로 나눔", Opt = new Opt().Set("do", "split"), State = JobState.Done, Outputs = { @"D:\Media\live\01 Opening.flac" } },
                 new Job { Convert = true, Source = @"D:\Media\travel.mov", Title = "travel.mov", Detail = "H.264 · GPU", State = JobState.Running, Stage = "변환 중", Frac = 0.37, Speed = -6.2, Eta = 73 },
                 new Job { Convert = true, Source = @"D:\Media\talk.wav", Title = "talk.wav", Detail = "PCM_S16LE 48kHz · 3:21", State = JobState.Ready },
             });
@@ -135,7 +137,7 @@ namespace DNCNow
             foreach (var x in base.DevDialogs(page)) yield return x;
             if (page == "download") { yield return new KeyValuePair<string, Action>("more", DownloadMore); yield return new KeyValuePair<string, Action>("firstrun", FirstRun);
                 yield return new KeyValuePair<string, Action>("choose", () => Choose(new Job { Source = "https://example.com/list", ChoiceTitle = "Sample playlist", Choices = Enumerable.Range(1, 12).Select(i => new Entry { Index = i, Title = "Sample track " + i, Duration = 150 + i * 7, Url = "https://example.com/" + i, Key = "x " + i }).ToList() })); }
-            if (page == "convert") yield return new KeyValuePair<string, Action>("more", ConvertMore);
+            if (page == "convert") { yield return new KeyValuePair<string, Action>("more", ConvertMore); yield return new KeyValuePair<string, Action>("split", () => SplitDialog(@"D:\Media\live.flac", new Media { Path = @"D:\Media\live.flac", Duration = 2712, Streams = { new Media.St { Type = "audio", Codec = "flac", Rate = 44100, Ch = 2 } } }, I18n.En ? "0:00 Opening\n4:12 First song\n9:03 Second song\n# 14:20 Talking\n16:45 Third song\n22:10 Encore" : "0:00 여는 곡\n4:12 첫 번째 노래\n9:03 두 번째 노래\n# 14:20 말하는 시간\n16:45 세 번째 노래\n22:10 앙코르")); yield return new KeyValuePair<string, Action>("join", () => JoinFiles(new List<string> { @"D:\Media\day 1.mp4", @"D:\Media\day 2.mp4", @"D:\Media\day 3.mov" })); }
             if (page == "tools") yield return new KeyValuePair<string, Action>("notices", ShowNotices);
         }
     }

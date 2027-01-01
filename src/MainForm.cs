@@ -41,14 +41,14 @@ namespace DNCNow
             {
                 if (DevShot.On) return;
                 if (!Kit.GetBool("firstrun.done", false)) { FirstRun(); return; }
-                ToolBanner();
-                if (Tools.CheckDue) { try { await Task.Run(() => Tools.Check(CancellationToken.None)); } catch (Exception ex) { Kit.Log("도구 확인 실패: " + ex.GetBaseException().Message); } if (!IsDisposed) ToolBanner(); }
+                ToolBanner(); LeftBanner();
+                if (Tools.CheckDue) { try { await Task.Run(() => Tools.Check(CancellationToken.None)); } catch (Exception ex) { Kit.Log("도구 확인 실패: " + ex.GetBaseException().Message); } if (!IsDisposed && Jobs.Left == 0) ToolBanner(); }
             };
             FormClosing += (s, e) =>
             {
                 if (Rebuilding || _quitOk || DevShot.On || e.CloseReason != CloseReason.UserClosing) return;
                 int n = Jobs.ActiveCount;
-                if (n > 0 && !Dialogs.Confirm(this, I18n.F("작업 {0}개가 아직 끝나지 않았습니다. 멈추고 끝낼까요?\n\n받던 것은 다음에 '다시 시도' 로 이어받을 수 있습니다.", n), "끝내기", "계속하기")) { e.Cancel = true; return; }
+                if (n > 0 && !Dialogs.Confirm(this, I18n.F("작업 {0}개가 아직 끝나지 않았습니다. 멈추고 끝낼까요?\n\n받던 것은 다음에 '이어받기' 로 이어서 받을 수 있습니다.", n), "끝내기", "계속하기")) { e.Cancel = true; return; }
                 _quitOk = true;
             };
             FormClosed += (s, e) => { _tick.Dispose(); Jobs.AllDone -= OnAllDone; Tools.Changed -= OnToolsChanged; if (IsHandleCreated) RemoveClipboardFormatListener(Handle); };
@@ -96,6 +96,13 @@ namespace DNCNow
             if (d.GetData(DataFormats.FileDrop) is string[] f && f.Length > 0) { BeginInvoke(new Action(() => { if (Page != "convert") ShowPage("convert"); AddFiles(f); })); return; }
             var u = Fetch.Urls(d.GetData(DataFormats.UnicodeText) as string);
             if (u.Count > 0) BeginInvoke(new Action(() => { if (Page != "download") ShowPage("download"); AddUrls(u); }));
+        }
+
+        /// <summary>지난번에 받다가 꺼져 멈춘 것이 있으면 이어받을지 물어봄 (저절로 받지는 않음)</summary>
+        void LeftBanner()
+        {
+            if (Jobs.Left == 0 || Tools.Missing.Contains(Tool.YtDlp) || Updater.Pending != null) return;
+            Banner(I18n.F("지난번에 받다가 멈춘 것이 {0}개 있습니다.", Jobs.Left), ("이어받기", () => { Jobs.Left = 0; Banner(null); if (Page != "download") ShowPage("download"); foreach (var j in Jobs.List(false).Where(j => j.State == JobState.Paused)) Jobs.Resume(j); }, true), ("나중에", () => { Jobs.Left = 0; Banner(null); }, false));
         }
 
         // ── 도구 알림 ──
@@ -219,38 +226,44 @@ namespace DNCNow
 
             Func<List<Job>> sel = () => list.SelectedRows.Select(r => (Job)r.Tag).ToList();
             var cancel = new TButton("취소", BtnKind.Normal, "\uE711"); cancel.Click += (s, e) => { var x = sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(convert)).Where(j => j.Active)) Jobs.Cancel(j); };
+            var pause = new TButton("잠시 멈춤", BtnKind.Normal, "\uE769"); bool resume = false;
+            pause.Click += (s, e) => { var x = sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(false)).ToList()) if (resume) Jobs.Resume(j); else Jobs.Pause(j); };
             var retry = new TButton("다시 시도", BtnKind.Normal, "\uE72C"); retry.Click += (s, e) => { var x = sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(convert)).Where(j => j.State == JobState.Failed || j.State == JobState.Cancelled && x.Count > 0)) Jobs.Retry(j); };
             var clear = new TButton("끝난 것 지우기", BtnKind.Normal, "\uE74D"); clear.Click += (s, e) => Jobs.Remove(Jobs.List(convert).Where(j => j.State == JobState.Done || j.State == JobState.Cancelled));
-            tl.Controls.Add(cancel); tl.Controls.Add(retry); tl.Controls.Add(clear);
+            tl.Controls.Add(cancel); if (!convert) tl.Controls.Add(pause); tl.Controls.Add(retry); tl.Controls.Add(clear);
 
             list.RowActivated += r => Open((Job)r.Tag);
             list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) Jobs.Remove(sel().Where(j => !j.Active)); };
             list.RowMenu = r => RowMenu(sel().Count > 0 ? sel() : new List<Job> { (Job)r.Tag });
+            if (!convert) list.SelectedIndexChanged += (s, e) => BeginInvoke(new Action(() => _refresh?.Invoke()));
             _refresh = () =>
             {
-                var js = Jobs.List(convert);
-                js.Reverse();   // 새로 넣은 것이 위
-                js = js.OrderBy(j => j.State == JobState.Running ? 0 : j.State == JobState.Waiting ? 1 : 2).ToList();
+                var js = Order(Jobs.List(convert));
                 if (list.Rows.Count == js.Count && js.Select((j, i) => ReferenceEquals(list.Rows[i].Tag, j)).All(x => x)) { for (int i = 0; i < js.Count; i++) Fill(list.Rows[i], js[i]); list.RefreshRows(); }
                 else list.SetRows(js.Select(j => Fill(new TRow(j, new string[6]), j)));
                 int run = js.Count(j => j.State == JobState.Running), wait = js.Count(j => j.State == JobState.Waiting), done = js.Count(j => j.State == JobState.Done), bad = js.Count(j => j.State == JobState.Failed);
                 st.Text = js.Count == 0 ? (convert ? "파일을 추가하거나 이 창에 끌어다 놓으세요." : "링크를 붙여 넣고 '받기' 를 누르세요. 여러 개도 한 번에 넣을 수 있습니다.")
                     : I18n.F("진행 {0} · 대기 {1} · 끝남 {2} · 실패 {3}", run, wait, done, bad);
-                cancel.Enabled = run + wait > 0; retry.Enabled = js.Any(j => j.State == JobState.Failed || j.State == JobState.Cancelled); clear.Enabled = js.Any(j => j.State == JobState.Done || j.State == JobState.Cancelled);
+                int held = js.Count(j => j.State == JobState.Paused); if (held > 0) st.Text += " · " + I18n.F("멈춤 {0}", held);
+                var pick = sel().Where(j => j.State == JobState.Paused || j.Active).ToList(); bool to = pick.Count > 0 ? pick.All(j => j.State == JobState.Paused) : run + wait == 0 && held > 0;
+                if (to != resume) { resume = to; pause.Text = to ? "이어받기" : "잠시 멈춤"; pause.Icon = to ? "\uE768" : "\uE769"; pause.Invalidate(); } pause.Enabled = run + wait + held > 0;
+                cancel.Enabled = run + wait + held > 0; retry.Enabled = js.Any(j => j.State == JobState.Failed || j.State == JobState.Cancelled); clear.Enabled = js.Any(j => j.State == JobState.Done || j.State == JobState.Cancelled);
             };
             return list;
         }
+        /// <summary>받는 중 → 기다리는 것(받을 차례대로) → 나머지(새것부터)</summary>
+        static List<Job> Order(List<Job> all) => all.Where(j => j.State == JobState.Running).Concat(all.Where(j => j.State == JobState.Waiting)).Concat(all.Where(j => !j.Active).Reverse()).ToList();
         static TRow Fill(TRow r, Job j)
         {
             var t = T.Cur; var c = r.Cells;
             c[0] = j.Title.Length > 0 ? j.Title : j.Convert ? Path.GetFileName(j.Source) : j.Source;
             bool run = j.State == JobState.Running;
-            c[1] = run ? I18n.T(j.Stage) + (j.Frac > 0.001 ? "  " + (j.Frac * 100).ToString("0") + "%" : "") : I18n.T(j.Choices != null ? "고르기를 기다림" : j.State == JobState.Ready ? "준비됨" : j.State == JobState.Waiting ? "기다리는 중" : j.State == JobState.Done ? "끝남" : j.State == JobState.Failed ? "실패" : "취소함");
+            c[1] = run ? I18n.T(j.Stage) + (j.Frac > 0.001 ? "  " + (j.Frac * 100).ToString("0") + "%" : "") : I18n.T(j.Choices != null ? "고르기를 기다림" : j.State == JobState.Ready ? "준비됨" : j.State == JobState.Waiting ? "기다리는 중" : j.State == JobState.Done ? "끝남" : j.State == JobState.Failed ? "실패" : j.State == JobState.Paused ? "멈춰 둠" : "취소함");
             c[2] = run && j.Speed > 0 ? Kit.Size(j.Speed) + "/s" : run && j.Speed < 0 ? (-j.Speed).ToString("0.0") + "x" : "";
             c[3] = run && j.Eta >= 0 ? Fmt.Clock(j.Eta) : "";
             c[4] = I18n.T(j.Detail);
-            c[5] = j.Choices != null ? I18n.T("두 번 눌러서 고르세요") : j.State == JobState.Failed ? I18n.T(j.Error).Replace("\n", " ") : j.State == JobState.Done && j.Outputs.Count > 0 ? j.Outputs[0] : j.Convert ? "" : j.Site;
-            r.Bar = run ? j.Frac : 0;
+            c[5] = j.Choices != null ? I18n.T("두 번 눌러서 고르세요") : j.State == JobState.Failed ? I18n.T(j.Error).Replace("\n", " ") : j.State == JobState.Done && j.Outputs.Count > 0 ? j.Do == "split" ? Path.GetDirectoryName(j.Outputs[0]) : j.Outputs[0] : j.Convert ? "" : j.Site;
+            r.Bar = run || j.State == JobState.Paused ? j.Frac : 0;
             r.Fore = j.State == JobState.Failed ? t.Danger : j.State == JobState.Done ? (Color?)t.Good : j.State == JobState.Cancelled ? (Color?)t.SubText : null;
             return r;
         }
@@ -258,14 +271,17 @@ namespace DNCNow
         {
             if (j.Choices != null) { Choose(j); return; }
             if (j.State == JobState.Failed) { ShowError(j); return; }
-            if (j.Outputs.Count > 0) { if (File.Exists(j.Outputs[0])) Kit.Open(j.Outputs[0]); else Dialogs.Info(this, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다."); }
+            if (j.Do == "check") { Dialogs.Info(this, I18n.T(j.Detail)); return; }
+            if (j.Outputs.Count > 0) { if (File.Exists(j.Outputs[0])) { if (j.Do == "split") Kit.Open(Path.GetDirectoryName(j.Outputs[0])); else OpenFile(j.Outputs[0]); } else Dialogs.Info(this, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다."); }
         }
+        /// <summary>영상 · 음원 · 그림 · 자막만 바로 열고, 다른 것은 폴더에서 보여 줌</summary>
+        static void OpenFile(string f) { if (Fmt.CanOpen(f)) Kit.Open(f); else Reveal(f); }
         void ShowError(Job j)
         {
             int r = Dialogs.Custom(this, "오류 자세히", j.Error, new[] { "다시 시도", "닫기" }, b =>
             {
                 if (string.IsNullOrWhiteSpace(j.ErrorDetail)) return;
-                var x = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, BackColor = T.Cur.Input, ForeColor = T.Cur.InputText, Font = T.Cur.Small, Width = T.Dpi(540), Height = T.Dpi(150), Text = j.ErrorDetail.Replace("\r", "").Replace("\n", "\r\n") };
+                var x = Area(new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle, BackColor = T.Cur.Input, ForeColor = T.Cur.InputText, Font = T.Cur.Small, Width = T.Dpi(540), Height = T.Dpi(150), Text = j.ErrorDetail.Replace("\r", "").Replace("\n", "\r\n") });
                 b.Body.Controls.Add(x);
                 b.Shown += (s, e) => x.Select(0, 0);
             }, 600);
@@ -275,12 +291,22 @@ namespace DNCNow
         {
             var m = new ContextMenuStrip(); var j = js[0]; string f = j.Outputs.FirstOrDefault(File.Exists);
             Action<string, bool, Action> add = (t, on, a) => { var i = m.Items.Add(t); i.Enabled = on; i.Click += (s, e) => a(); };
-            add("열기", js.Count == 1 && f != null, () => Kit.Open(f));
+            add("열기", js.Count == 1 && f != null, () => OpenFile(f));
             add("폴더에서 보기", js.Count == 1 && f != null, () => Reveal(f));
             if (j.Choices != null) add("재생목록에서 고르기…", true, () => Choose(j));
             if (js.Any(x => x.Outputs.Any(File.Exists))) add("변환하기…", true, () => { var fs = js.SelectMany(x => x.Outputs.Where(File.Exists).Take(1)).ToArray(); ShowPage("convert"); AddFiles(fs); });
+            var have = js.Select(Media_).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (have.Count > 0)
+            {
+                add("나눠 담기…", have.Count == 1, () => SplitFile(have[0]));
+                if (have.Count > 1) add("하나로 합치기…", have.Count <= Join.Max, () => JoinFiles(have));
+                add("멀쩡한지 검사", true, () => CheckFiles(have));
+            }
             m.Items.Add(new ToolStripSeparator());
-            add("취소", js.Any(x => x.Active), () => { foreach (var x in js) Jobs.Cancel(x); });
+            if (js.Any(x => x.State == JobState.Waiting)) { add("먼저 하기", true, () => Jobs.Move(js, true)); add("맨 나중에 하기", true, () => Jobs.Move(js, false)); }
+            if (!j.Convert && js.Any(x => x.Active)) add("잠시 멈춤", true, () => { foreach (var x in js) Jobs.Pause(x); });
+            if (js.Any(x => x.State == JobState.Paused)) add("이어받기", true, () => { foreach (var x in js) Jobs.Resume(x); });
+            add("취소", js.Any(x => x.Active || x.State == JobState.Paused), () => { foreach (var x in js) Jobs.Cancel(x); });
             add("다시 시도", js.Any(x => x.State == JobState.Failed || x.State == JobState.Cancelled), () => { foreach (var x in js.Where(x => x.State == JobState.Failed || x.State == JobState.Cancelled)) Jobs.Retry(x); });
             if (js.Count == 1 && j.State == JobState.Failed) add("오류 자세히…", true, () => ShowError(j));
             if (!j.Convert) add("링크 복사", true, () => { try { _clipSeen = string.Join("\r\n", js.Select(x => x.Source)); Clipboard.SetText(_clipSeen); } catch { } });

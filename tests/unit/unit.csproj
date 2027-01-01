@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 셈만 하는 시험: dotnet run ·project tests/unit -p:Exe=<DropIn.exe 가 있는 곳>\DropIn.exe  (창 · 인터넷 없음) -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net48</TargetFramework><LangVersion>latest</LangVersion><PlatformTarget>x64</PlatformTarget><AssemblyName>dropin-unit</AssemblyName><NoWarn>$(NoWarn);NU1701</NoWarn></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" /><Reference Include="DropIn"><HintPath>$(Exe)</HintPath></Reference><Reference Include="System.Windows.Forms" /><Reference Include="System.Drawing" /></ItemGroup>
+</Project>

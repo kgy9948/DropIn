@@ -14,8 +14,7 @@ namespace DNCNow
 {
     partial class MainForm
     {
-        static readonly HashSet<string> MediaExt = new HashSet<string>(("mp4 m4v mkv webm mov avi wmv flv ts mts m2ts mpg mpeg vob 3gp 3g2 ogv asf rm rmvb divx f4v mxf y4m gif " +
-            "mp3 m4a aac wav wave ogg oga opus flac wma aif aiff aifc alac ape wv tta ac3 eac3 dts mka amr au caf mp2 mpc dsf dff m4b spx tak").Split(' ').Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
+        static HashSet<string> MediaExt => Fmt.MediaExt;
         static readonly int[] CvHeights = { 0, 2160, 1440, 1080, 720, 480, 360 };
         static readonly int[] CvFps = { 0, 60, 30, 24, 15 };
         static readonly int[] CvRates = { 0, 48000, 44100, 32000, 22050, 96000 };
@@ -36,7 +35,10 @@ namespace DNCNow
             var dir = new TButton("폴더 추가…", BtnKind.Normal, "\uE8F4"); dir.Click += (s, e) => { var d = PickFolder(this, Opt.DlDir); if (d != null) AddFiles(new[] { d }); };
             var go = new TButton("변환 시작", BtnKind.Primary, "\uE768");
             go.Click += (s, e) => StartConvert(list.SelectedRows.Select(r => (Job)r.Tag).ToList());
-            head.Controls.Add(Line(add, dir, go));
+            Func<List<string>> picked = () => { var x = list.SelectedRows.Select(r => (Job)r.Tag).ToList(); if (x.Count == 0) x = Jobs.List(true).Where(j => j.State == JobState.Ready).ToList(); return x.Select(Media_).Where(f => f != null).Distinct(StringComparer.OrdinalIgnoreCase).ToList(); };
+            var cut = new TButton("나눠 담기…", BtnKind.Normal, "\uE8C6") { Name = "split" }; cut.Click += (s, e) => { var f = picked(); if (f.Count != 1) { Dialogs.Info(this, "나눌 파일 하나를 추가하거나 목록에서 고르고 누르세요."); return; } SplitFile(f[0]); };
+            var join = new TButton("하나로 합치기…", BtnKind.Normal, "\uE8F1") { Name = "join" }; join.Click += (s, e) => { var f = picked(); if (f.Count < 2) { Dialogs.Info(this, "합칠 파일을 두 개 이상 추가하거나 목록에서 고르고 누르세요."); return; } JoinFiles(f); };
+            head.Controls.Add(Line(add, dir, go, cut, join));
 
             bool video = Kit.GetBool("cv.video", false);
             Action redraw = () => BeginInvoke(new Action(RefreshPage));
@@ -57,7 +59,7 @@ namespace DNCNow
                 if (f != "gif") o.Add(Combo(150, new[] { 0, 1, 2 }, q => q == 0 ? "화질 높게" : q == 1 ? "화질 보통" : "크기 작게", "cv.quality", 1));
             }
             var more = new TButton(MoreText, BtnKind.Normal, "\uE713"); more.Click += (s, e) => { ConvertMore(); more.Text = MoreText; };
-            o.Add(more);
+            o.Add(more); o.Add(PresetButton(true));
             head.Controls.Add(Line(o.ToArray()));
 
             Func<string> where = () => Opt.CvDir.Length == 0 ? I18n.T("원본 파일 옆") : Opt.CvDir;

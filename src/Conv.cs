@@ -20,6 +20,11 @@ namespace DNCNow
         }
         public string Path, Container; public double Duration; public long Size;
         public List<St> Streams = new List<St>();
+        public List<Part> Chapters = new List<Part>(); public Dictionary<string, object> Tags;
+        /// <summary>파일이나 첫 소리 줄기에 적힌 정보 (제목 · 가수 …). OGG 는 소리 줄기에 적혀 있음</summary>
+        public string Tag(string k) { foreach (var d in new[] { Tags, Audio?.Tags }) if (d != null) foreach (var x in d) if (string.Equals(x.Key, k, StringComparison.OrdinalIgnoreCase) && x.Value is string s && s.Length > 0) return s; return ""; }
+        // 내용이 다른 파일 · 주소를 가리키는 목록뿐인 형식: 이름만 영상인 파일이 PC 의 다른 파일이나 인터넷을 읽게 하지 못하게 열지 않음
+        static readonly string[] Lists = { "hls", "concat", "dash", "sdp", "rtsp", "imf", "webm_dash_manifest" };
         public St Video => Streams.FirstOrDefault(s => s.Type == "video" && !s.Cover);
         public St Audio => Streams.FirstOrDefault(s => s.Type == "audio");
         public St Cover => Streams.FirstOrDefault(s => s.Type == "video" && s.Cover);
@@ -41,9 +46,10 @@ namespace DNCNow
             Tools.Need(Tool.Ffmpeg);
             if (!File.Exists(file)) throw new UserError("파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.");
             file = System.IO.Path.GetFullPath(file);
-            Proc.Capture(Tools.Ffprobe, new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i", file }, null, out var o, out var err, ct);
+            Proc.Capture(Tools.Ffprobe, new[] { "-v", "error", "-protocol_whitelist", "file", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-i", file }, null, out var o, out var err, ct);
             Dictionary<string, object> d = null; try { d = MiniJson.Obj(MiniJson.Parse(o)); } catch { }
             var arr = MiniJson.Arr(MiniJson.Get(d, "streams"));
+            if ((MiniJson.Str(d, "format", "format_name") ?? "").Split(',').Any(Lists.Contains) || Regex.IsMatch(err ?? "", "not on whitelist|#EXTM3U")) throw new UserError("다른 파일이나 주소를 가리키는 목록 파일이라 열지 않습니다.", err);
             if (arr == null || arr.Count == 0) throw new UserError("영상이나 음원 파일이 아니거나 망가진 파일입니다.", err);
             var m = new Media { Path = file, Container = MiniJson.Str(d, "format", "format_name") ?? "", Duration = D(MiniJson.Get(d, "format", "duration")), Size = new FileInfo(file).Length };
             foreach (var x in arr.Select(MiniJson.Obj).Where(x => x != null))
@@ -60,6 +66,8 @@ namespace DNCNow
                 if (m.Duration <= 0) m.Duration = D(MiniJson.Get(x, "duration"));
                 m.Streams.Add(s);
             }
+            m.Tags = MiniJson.Obj(MiniJson.Get(d, "format", "tags"));
+            foreach (var c in (MiniJson.Arr(MiniJson.Get(d, "chapters")) ?? new List<object>()).Select(MiniJson.Obj).Where(c => c != null)) m.Chapters.Add(new Part { Title = MiniJson.Str(c, "tags", "title") ?? "", Start = D(MiniJson.Get(c, "start_time")), End = D(MiniJson.Get(c, "end_time")) });
             if (m.Video == null && m.Audio == null) throw new UserError("영상이나 음원 파일이 아니거나 망가진 파일입니다.");
             return m;
         }
@@ -146,11 +154,13 @@ namespace DNCNow
 
             var a0 = new List<string> { "-nostdin", "-hide_banner", "-y", "-v", "error", "-progress", "pipe:1", "-stats_period", "0.3" };
             if (st > 0) { a0.Add("-ss"); a0.Add(Fmt.N(st)); }
-            a0.Add("-i"); a0.Add(m.Path);
+            a0.Add("-protocol_whitelist"); a0.Add("file"); a0.Add("-i"); a0.Add(m.Path);
             var outA = new List<string>();
             if (o.N("end") != null && trim) { outA.Add("-t"); outA.Add(Fmt.N(en - st)); }
             // OGG · Opus 는 곡 정보가 소리 줄기에 붙어 있음 → 파일 정보로 옮김
             if (a != null && m.Container.Contains("ogg")) { outA.Add("-map_metadata"); outA.Add("0:s:" + a.Index); }
+            if (o.B("nochap")) { outA.Add("-map_chapters"); outA.Add("-1"); }
+            foreach (var k in new[] { "title", "artist", "album", "track" }) if (o.S("m." + k).Length > 0) { outA.Add("-metadata"); outA.Add(k + "=" + o.S("m." + k).Replace('\0', ' ')); }
 
             if (audio) { Audio(m, o, fmt, trim, p, outA); p.Passes.Add(a0.Concat(outA).Concat(new[] { p.Out }).ToList()); return p; }
             if (fmt == "gif")
@@ -180,7 +190,7 @@ namespace DNCNow
             int lim = o.I("height"); bool scale = !still && lim > 0 && Math.Min(sw, sh) > lim;
             bool cutFps = !still && o.I("fps") > 0 && (v.Fps <= 0 || v.Fps > o.I("fps") + 0.5);
             string codec = fmt == "avi" ? "mpeg4" : fmt == "wmv" ? "wmv2" : fmt == "webm" ? (want == "av1" ? "av1" : "vp9") : want == "auto" ? "h264" : want;
-            bool copyV = !still && !trim && !scale && !cutFps && !sizeMode && o.B("copy") && VOk[fmt].Contains(v.Codec) && (want == "auto" || v.Codec == want || fmt == "avi" || fmt == "wmv" || fmt == "webm" && want != "av1" && want != "vp9");
+            bool copyV = !still && (!trim || o.B("cutcopy")) && !scale && !cutFps && !sizeMode && o.B("copy") && VOk[fmt].Contains(v.Codec) && (want == "auto" || v.Codec == want || fmt == "avi" || fmt == "wmv" || fmt == "webm" && want != "av1" && want != "vp9");
             outA.Add("-map"); outA.Add(map ?? "0:" + v.Index);
             if (copyV) { outA.AddRange(new[] { "-c:v", "copy" }); if (v.Codec == "hevc" && fmt != "mkv") outA.AddRange(new[] { "-tag:v", "hvc1" }); p.Note = Fetch.Codec(v.Codec) + " " + I18n.T("(그대로)"); }
             else
@@ -219,7 +229,7 @@ namespace DNCNow
             if (auds.Count > 0)
             {
                 foreach (var s in auds) { outA.Add("-map"); outA.Add("0:" + s.Index); }
-                copyA = !trim && !o.B("loud") && o.I("rate") == 0 && o.I("ch") == 0 && o.I("kbps") == 0 && !sizeMode && o.B("copy") && auds.All(s => AOk[fmt].Contains(s.Codec));
+                copyA = (!trim || o.B("cutcopy") && copyV) && !o.B("loud") && o.I("rate") == 0 && o.I("ch") == 0 && o.I("kbps") == 0 && !sizeMode && o.B("copy") && auds.All(s => AOk[fmt].Contains(s.Codec));
                 if (copyA) outA.AddRange(new[] { "-c:a", "copy" });
                 else
                 {
@@ -266,9 +276,9 @@ namespace DNCNow
             return p;
         }
 
-        const string Tone = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+        internal const string Tone = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 
-        static IEnumerable<string> Quality(string enc, int q, int w, int h, double fps)
+        internal static IEnumerable<string> Quality(string enc, int q, int w, int h, double fps)
         {
             string S(params int[] v) => v[q].ToString();
             switch (enc)
@@ -296,11 +306,14 @@ namespace DNCNow
             if (enc == "libopus") rate = 48000;
             if (o.B("loud")) { af.Add("loudnorm=I=-14:TP=-1.5:LRA=11"); }
             if (enc == "libopus" && o.I("ch") == 0 && m.Audio.Ch > 2) af.Add("aformat=channel_layouts=7.1|5.1|stereo");
+            if (enc == "flac") af.Add("asetnsamples=n=4096:p=0");   // 구간의 첫 조각이 아주 작으면 FLAC 인코더가 열리지 않음
             if (af.Count > 0) { r.Add("-af"); r.Add(string.Join(",", af)); }
             if (o.I("ch") > 0) { r.Add("-ac"); r.Add(o.I("ch").ToString()); }
             if ((o.I("rate") > 0 || o.B("loud") && rate > 0) ) { r.Add("-ar"); r.Add(((enc == "libmp3lame" || enc == "aac" || enc == "wmav2" || enc == "ac3") && rate > 48000 ? 48000 : rate).ToString()); }
         }
 
+        internal static bool Deep(Media.St a) => a != null && (a.Bits > 16 || a.Codec.StartsWith("pcm_") && !a.Codec.Contains("16") && !a.Codec.Contains("8"));
+        internal static string AudioEncoder(string fmt, bool deep) => fmt == "mp3" ? "libmp3lame" : fmt == "m4a" ? "aac" : fmt == "ogg" ? "libvorbis" : fmt == "opus" ? "libopus" : fmt == "flac" ? "flac" : fmt == "alac" ? "alac" : fmt == "wma" ? "wmav2" : fmt == "ac3" ? "ac3" : fmt == "aiff" ? (deep ? "pcm_s24be" : "pcm_s16be") : deep ? "pcm_s24le" : "pcm_s16le";
         static void Audio(Media m, Opt o, string fmt, bool trim, Plan p, List<string> r)
         {
             var a = m.Audio;
@@ -308,13 +321,12 @@ namespace DNCNow
             bool cover = m.Cover != null && (fmt == "mp3" || fmt == "m4a" || fmt == "flac" || fmt == "alac") && (m.Cover.Codec == "mjpeg" || m.Cover.Codec == "png");
             if (cover) r.AddRange(new[] { "-map", "0:" + m.Cover.Index, "-c:v", "copy", "-disposition:v:0", "attached_pic" }); else r.Add("-vn");
             r.Add("-sn"); r.Add("-dn");
-            bool copy = o.B("copy") && !trim && !o.B("loud") && o.I("rate") == 0 && o.I("ch") == 0 && o.I("kbps") == 0 && AOk[fmt].Contains(a.Codec);
+            bool copy = o.B("copy") && (!trim || o.B("cutcopy") && !Fmt.Lossless(fmt)) && !o.B("loud") && o.I("rate") == 0 && o.I("ch") == 0 && o.I("kbps") == 0 && AOk[fmt].Contains(a.Codec);
             int k = o.I("kbps");
             if (copy) { r.AddRange(new[] { "-c:a", "copy" }); p.Copied = true; }
             else
             {
-                bool deep = a.Bits > 16 || a.Codec.StartsWith("pcm_") && !a.Codec.Contains("16") && !a.Codec.Contains("8");
-                string enc = fmt == "mp3" ? "libmp3lame" : fmt == "m4a" ? "aac" : fmt == "ogg" ? "libvorbis" : fmt == "opus" ? "libopus" : fmt == "flac" ? "flac" : fmt == "alac" ? "alac" : fmt == "wma" ? "wmav2" : fmt == "ac3" ? "ac3" : fmt == "aiff" ? (deep ? "pcm_s24be" : "pcm_s16be") : deep ? "pcm_s24le" : "pcm_s16le";
+                string enc = AudioEncoder(fmt, Deep(a));
                 r.Add("-c:a"); r.Add(enc);
                 if (!Fmt.Lossless(fmt))
                 {
@@ -333,8 +345,13 @@ namespace DNCNow
         /// <summary>한 파일을 변환하고 저장 위치에 놓음</summary>
         public static string Run(string file, Opt o, string work, string target, Fetch.Report rep, Action<string> detail, CancellationToken ct)
         {
-            var m = Media.Probe(file, ct);
-            string b = Path.GetFileNameWithoutExtension(file), fmt = o.S("fmt", "mp3");
+            string b = Path.GetFileNameWithoutExtension(file);
+            return Files.Publish(new[] { Make(Media.Probe(file, ct), o, work, b, rep, detail, ct) }, b, target)[0];
+        }
+        /// <summary>작업 폴더 안에 변환한 파일을 만듦 (b = 꼬리를 뺀 이름)</summary>
+        public static string Make(Media m, Opt o, string work, string b, Fetch.Report rep, Action<string> detail, CancellationToken ct)
+        {
+            string fmt = o.S("fmt", "mp3");
             var hw = !Fmt.IsAudio(fmt) && fmt != "gif" && o.S("enc", "auto") != "cpu" ? Hw.Available(ct) : new List<string>();
             int kb = 0; int mb = o.I("targetmb");
             bool sizeMode = mb > 0 && (fmt == "mp4" || fmt == "mkv" || fmt == "mov");
@@ -373,7 +390,7 @@ namespace DNCNow
                     kb = (int)(kb * (mb * 1048576.0 / new FileInfo(p.Out).Length) * 0.97); if (kb < 40) throw new UserError(I18n.F("{0} MB 로는 이 길이를 담을 수 없습니다. 더 크게 정하거나 구간을 줄이세요.", mb));
                     continue;
                 }
-                if (ok) return Files.Publish(new[] { p.Out }, b, target)[0];
+                if (ok) return p.Out;
                 string e1 = err.ToString();
                 if (Regex.IsMatch(e1, "No space left", RegexOptions.IgnoreCase)) throw new UserError("저장할 드라이브에 남은 공간이 없습니다.", e1);
                 // GPU 가 거절하면 CPU 로, 그대로 옮기기가 안 되면 다시 인코딩해서 한 번 더

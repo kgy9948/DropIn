@@ -11,6 +11,12 @@ namespace DNCNow
 {
     public static class Fmt
     {
+        /// <summary>영상 · 음원 파일의 꼬리 (폴더를 넣을 때 고르는 것, 앱에서 바로 열어도 되는 것)</summary>
+        public static readonly HashSet<string> MediaExt = new HashSet<string>(("mp4 m4v mkv webm mov avi wmv flv ts mts m2ts mpg mpeg vob 3gp 3g2 ogv asf rm rmvb divx f4v mxf y4m gif " +
+            "mp3 m4a aac wav wave ogg oga opus flac wma aif aiff aifc alac ape wv tta ac3 eac3 dts mka amr au caf mp2 mpc dsf dff m4b spx tak").Split(' ').Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
+        static readonly string[] SideExt = { ".jpg", ".jpeg", ".png", ".webp", ".srt", ".vtt" };
+        /// <summary>바로 열어도 되는 파일인지: 받은 것이 프로그램 · 바로 가기 같은 것이면 열지 않고 폴더에서 보여 줌</summary>
+        public static bool CanOpen(string f) { var e = Path.GetExtension(f) ?? ""; return MediaExt.Contains(e) || SideExt.Contains(e.ToLowerInvariant()); }
         public static readonly int[] Heights = { 0, 4320, 2160, 1440, 1080, 720, 480, 360 };
         public static string HeightName(int h) => h == 0 ? "최고 화질" : h == 4320 ? "8K (4320p)" : h == 2160 ? "4K (2160p)" : h + "p";
         public static readonly (string id, string name)[] DlVideo = { ("mp4", "MP4"), ("mkv", "MKV"), ("webm", "WebM"), ("orig", "원본 형식 그대로") };
@@ -79,6 +85,8 @@ namespace DNCNow
              .Set("tags", Kit.GetBool("dl.tags", true)).Set("cover", Kit.GetBool("dl.cover", true)).Set("thumbfile", Kit.GetBool("dl.thumbfile", false))
              .Set("subs", Kit.GetBool("dl.subs", false)).Set("autosubs", Kit.GetBool("dl.autosubs", false)).Set("sublangs", Kit.Get("dl.sublangs", "ko,en")).Set("subembed", Kit.GetBool("dl.subembed", true))
              .Set("name", Kit.Get("dl.name", "title")).Set("dir", DlDir);
+            if (Kit.Get("dl.name") == Names.Own) o.Set("rule", Kit.Get("dl.rule", Names.Default));
+            if (Kit.GetBool("dl.split", false)) o.Set("split", true).Set("splitonly", Kit.GetBool("dl.splitonly", false));
             if (Labs.On("sponsor")) o.Set("sponsor", true);
             if (Labs.On("skipdone")) o.Set("skipdone", true);
             return o;
@@ -112,6 +120,7 @@ namespace DNCNow
             ("skipdone", "재생목록에서 이미 받은 것 건너뛰기", "전에 받은 영상을 기억해 두고, 같은 재생목록을 다시 넣으면 새 영상만 받습니다.", "파일을 지웠어도 받은 것으로 기억합니다. 기억은 아래에서 지울 수 있습니다."),
             ("target", "목표 크기에 맞춰 변환", "변환 › 자세히 에서 정한 크기(MB)를 넘지 않게 화질을 자동으로 맞춥니다. MP4 · MKV · MOV 만.", "두 번 인코딩해서 오래 걸리고, 목표가 너무 작으면 화질이 크게 떨어집니다."),
             ("loud", "소리 크기 고르게 맞추기", "변환할 때 소리 크기를 -14 LUFS (유튜브 · 음악 앱과 비슷한 크기)로 맞춥니다.", "소리를 항상 다시 인코딩합니다. 음악의 셈여림이 조금 달라질 수 있습니다."),
+            ("scenes", "장면마다 나누기", "변환 › 나눠 담기 에서 화면이 확 바뀌는 곳을 찾아 나눌 곳을 적어 줍니다. 적힌 시간은 고칠 수 있습니다.", "빠르게 움직이는 영상이나 번쩍이는 곳도 장면이 바뀐 것으로 볼 수 있고, 천천히 바뀌는 장면은 놓칩니다."),
             ("nightly", "yt-dlp 미리보기 판 쓰기", "정식 판이 아직 고치지 못한 사이트를 먼저 고친 판(nightly)을 씁니다. 켜거나 끈 뒤 '도구' 에서 업데이트하세요.", "덜 시험된 판이라 다른 사이트가 안 될 수 있습니다."),
         };
         public static bool On(string k) => Kit.GetBool("lab." + k, false);

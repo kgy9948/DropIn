@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.0 (2027-01-02) — 나눠 담기 · Split
+- **나눠 담기** (변환): 긴 공연 · 앨범 · 강의 파일 하나를 제목이 붙은 여러 파일로 나눕니다. 영상 설명에 있는 곡 목록(`0:00 제목`)을 그대로 붙여 넣으면 되고, 파일 안의 챕터 · CUE 파일 · 조용한 곳 · 같은 길이로도 나눕니다. 번호 · 제목 · 앨범 · 가수 정보를 함께 넣습니다
+- **받으면서 바로 나누기** (받기 › 자세히): 챕터가 있는 영상은 받은 뒤 챕터마다 파일로 나눕니다
+- **하나로 합치기**: 여러 파일을 차례대로 이어 하나로 만들고 파일마다 챕터를 넣습니다. 크기나 소리 설정이 달라도 맞춰 줍니다
+- **잠시 멈춤 · 이어받기**: 받던 것을 멈췄다가 그 자리에서 이어받습니다. 앱이나 PC 가 꺼져도 다음에 켤 때 이어받을지 물어봅니다. 기다리는 것의 차례도 바꿉니다
+- **내가 정한 파일 이름**: `{올린 사람}/{날짜} {제목}` 처럼 조각으로 정하고 바로 미리 봅니다
+- **자주 쓰는 설정**: 자동차 · 오래된 TV · 휴대폰용 설정이 들어 있고, 지금 설정을 이름 붙여 저장합니다
+- **멀쩡한지 검사**: 파일을 끝까지 풀어 보고 깨진 곳이나 잘린 끝을 알려 줍니다
+- 이미 받은 링크를 다시 넣으면 알려 줍니다. 저장할 공간이 모자라면 받기 전에 알려 줍니다
+- 명령줄: `dropin split` · `join` · `check`, `dropin get --split --name "{날짜} {제목}"`
+- **실험실**: 장면마다 나누기 (기본 꺼짐)
+- **고친 것**: 받다가 실패하면 로그인 쿠키 사본과 영상 정보가 받는 폴더에 남던 것 · 대기열 파일이 깨지면 목록을 모두 잃던 것 · 이름만 영상인 목록 파일이 PC 의 다른 파일이나 인터넷 주소를 열 수 있던 것 · 인터넷의 재생목록이 공유기 같은 집 안쪽 주소를 열게 할 수 있던 것. 업데이트는 SHA-256 확인 값이 맞을 때만 설치합니다
+
+---
+- **Split** (Convert): turn one long concert, album or lecture into several named files. Paste the track list from the video description (`0:00 Title`) as it is, or split by the file's chapters, a CUE file, silence or equal length. Number, title, album and artist are filled in
+- **Split while downloading** (Download › More): a video with chapters becomes one file per chapter
+- **Join**: put several files together in order, with a chapter for each. Different sizes and sound settings are matched
+- **Pause and resume**: stop a download and continue from the same place. If the app or PC went off, DropIn asks on the next start whether to continue. You can also change the order of waiting items
+- **Your own file names**: build them from pieces such as `{by}/{date} {title}`, with a live preview
+- **Presets**: ready-made ones for the car, older TVs and phones, and you can save your own
+- **Check for damage**: reads a file to the end and reports damage or a cut-off end
+- Tells you when a link is already downloaded, and when the drive is too full before the download starts
+- Command line: `dropin split`, `join`, `check`, and `dropin get --split --name "{date} {title}"`
+- **Labs**: split by scene (off by default)
+- **Fixed**: a copy of the login cookies and the video information stayed in the download folder after a failed download; a damaged queue file lost the whole list; a list file posing as a video could open other files on the PC or internet addresses; a playlist on the internet could point to addresses inside your home network such as the router. Updates are installed only if the SHA-256 value matches
+
 ## 1.2.1-2 (리눅스 파일만 다시 · Linux files only, 2026-12-27)
 - **켤 때 나오는 로고에 흰 줄이 뒤엉켜 보이던 것을 고쳤습니다**
 - **KDE Plasma 의 작업 표시줄과 앱 메뉴에 아이콘이 비어 보이던 것을 고쳤습니다.** 한 번 켜면 이미 있던 메뉴 항목도 고쳐집니다

@@ -150,6 +150,18 @@ namespace DNCNow
             { throw new UserError("저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요.", ex.Message); }
             return d;
         }
+        /// <summary>그 폴더에 더 쓸 수 있는 크기 (모르면 -1)</summary>
+        public static double Free(string dir) { try { return GetDiskFreeSpaceEx(dir, out var f, out _, out _) ? f : -1; } catch { return -1; } }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetDiskFreeSpaceEx(string dir, out ulong free, out ulong total, out ulong all);
+        /// <summary>여러 파일을 새 폴더 하나에 담아 저장 위치로. 같은 이름의 폴더가 있으면 번호를 붙임</summary>
+        public static List<string> PublishDir(IList<string> files, string name, string target)
+        {
+            lock (MoveLock)
+            {
+                Directory.CreateDirectory(target); string d = Path.Combine(target, name); for (int n = 2; Directory.Exists(d) || File.Exists(d); n++) d = Path.Combine(target, name + " (" + n + ")");
+                Directory.CreateDirectory(d); var r = new List<string>(); foreach (var f in files) { var to = Path.Combine(d, Path.GetFileName(f)); File.Move(f, to); r.Add(to); } return r;
+            }
+        }
         static readonly object MoveLock = new object();
         /// <summary>작업 폴더의 결과를 저장 위치로. 같은 이름이 있으면 전부 같은 번호를 붙임 (덮어쓰지 않음)</summary>
         public static List<string> Publish(IList<string> files, string mainBase, string target)
@@ -166,7 +178,12 @@ namespace DNCNow
                 int k = 1;
                 while (files.Any(f => File.Exists(name(f, k)) || Directory.Exists(name(f, k)))) k++;
                 var r = new List<string>();
-                foreach (var f in files) { var to = name(f, k); File.Move(f, to); r.Add(to); }
+                foreach (var f in files)
+                    for (int n = k; ; n++)
+                    {
+                        var to = name(f, n);
+                        try { File.Move(f, to); r.Add(to); break; } catch (IOException) when (File.Exists(f) && (File.Exists(to) || Directory.Exists(to)) && n < k + 1000) { }   // 그 사이에 다른 프로그램이 같은 이름을 만들었으면 다음 번호로
+                    }
                 return r;
             }
         }

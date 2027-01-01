@@ -55,7 +55,7 @@ namespace DNCNow
             var more = new TButton(SectionOn ? "자세히… (구간 켜짐)" : "자세히…", BtnKind.Normal, "\uE713"); more.Click += (s, e) => { DownloadMore(); more.Text = SectionOn ? "자세히… (구간 켜짐)" : "자세히…"; };
             var info = new TButton("정보 · 형식 고르기", BtnKind.Normal, "\uE946");
             info.Click += (s, e) => { var u = Fetch.Urls(url.Box.Text); if (u.Count != 1) { Dialogs.Info(this, "링크 하나를 넣고 누르세요."); return; } if (ShowInfo(u[0])) url.Box.Text = ""; };
-            opts.Add(more); opts.Add(info);
+            opts.Add(more); opts.Add(PresetButton(false)); opts.Add(info);
             opts.Add(Check("재생목록 전체", "dl.playlist", false));
             head.Controls.Add(Line(opts.ToArray()));
 
@@ -76,6 +76,13 @@ namespace DNCNow
             try { SectionTimes(new Opt()); } catch (UserError ex) { Dialogs.Info(this, ex.Message); return false; }
             if (!Ready(Tool.YtDlp, Tool.Ffmpeg)) return false;
             if (!Tools.Have(Tool.Deno) && urls.Any(u => Fetch.Host(u).EndsWith("youtube.com") || Fetch.Host(u) == "youtu.be")) Ready(Tool.Deno);   // 없어도 받을 수는 있음 (화질이 빠질 수 있음)
+            var again = urls.Where(u => Jobs.Had(u, Kit.GetBool("dl.audio", false))).ToList();
+            if (again.Count > 0 && info == null)
+            {
+                int w = Dialogs.Custom(this, null, I18n.F(urls.Count == 1 ? "이미 받았거나 목록에 있는 링크입니다." : "{0}개 가운데 {1}개는 이미 받았거나 목록에 있습니다.", urls.Count, again.Count), again.Count == urls.Count ? new[] { "그래도 받기", "취소" } : new[] { "새것만 받기", "모두 받기", "취소" }, b => { }, 460);
+                if (again.Count == urls.Count ? w != 0 : w != 0 && w != 1) return false;
+                if (again.Count < urls.Count && w == 0) urls = urls.Except(again).ToList();
+            }
             Jobs.Add(urls.Select(u => { var o = Opt.Download(); SectionTimes(o); tweak?.Invoke(o); return new Job { Source = u, Opt = o, Info = info, Title = info?.Title ?? "", Site = info?.Site ?? Fetch.Host(u) }; }).ToList());
             return true;
         }
@@ -89,11 +96,16 @@ namespace DNCNow
                 Action<Control> add = c => b.Body.Controls.Add(c);
                 Action<string> h = s => add(new Label { Text = s, AutoSize = true, Font = T.Cur.Bold, ForeColor = T.Cur.Text, BackColor = Color.Transparent, Margin = new Padding(0, T.Dpi(8), 0, T.Dpi(2)) });
                 h("파일");
-                add(L.Row(Lbl("파일 이름"), Combo(240, Fmt.Names.Select(x => x.id).ToList(), k => Fmt.Names.First(x => x.id == k).name, "dl.name", "title")));
+                Control rule = RuleBox(b);
+                add(L.Row(Lbl("파일 이름"), Combo(240, Fmt.Names.Select(x => x.id).Concat(new[] { Names.Own }).ToList(), k => k == Names.Own ? "내가 정한 규칙" : Fmt.Names.First(x => x.id == k).name, "dl.name", "title", () => { rule.Visible = Kit.Get("dl.name") == Names.Own; b.FitHeight(); })));
+                add(rule);
                 add(Check("제목 · 올린 사람 · 챕터 정보를 파일에 넣기", "dl.tags", true));
                 add(Check("표지 그림을 파일에 넣기 (MP4 · MKV · MP3 · M4A · OGG · Opus · FLAC)", "dl.cover", true));
                 add(Check("표지 그림을 따로 저장 (JPG)", "dl.thumbfile", false));
                 add(Check("재생목록은 제목으로 폴더를 만들어 담기", "dl.plfolder", true));
+                h("나눠 담기");
+                var drop = Check("나눈 뒤 통째 파일은 남기지 않기", "dl.splitonly", false); drop.Enabled = Kit.GetBool("dl.split", false);
+                add(Check("챕터가 있으면 챕터마다 파일로 나누기 (공연 · 앨범 · 강의)", "dl.split", false, () => drop.Enabled = Kit.GetBool("dl.split", false))); add(drop);
                 h("영상");
                 add(Check("H.264 를 먼저 고르기 (오래된 기기용, 유튜브는 1080p 까지)", "dl.h264", false));
                 add(Check("자막 받기", "dl.subs", false));
@@ -108,7 +120,7 @@ namespace DNCNow
                     st.Box.TextChanged += (s, e) => Kit.Set("dl.start", st.Text.Trim()); en.Box.TextChanged += (s, e) => Kit.Set("dl.end", en.Text.Trim());
                     add(L.Row(Lbl("시작"), st, Lbl("끝"), en, Lbl("예: 1:30 (비우면 처음 · 끝까지)")));
                 }
-                b.CanClose = r => { try { SectionTimes(new Opt()); return true; } catch (UserError ex) { Dialogs.Info(b, ex.Message); return false; } };
+                b.CanClose = r => { try { SectionTimes(new Opt()); if (Kit.Get("dl.name") == Names.Own && Names.Bad(Kit.Get("dl.rule", Names.Default)) is string why) throw new UserError(why); return true; } catch (UserError ex) { Dialogs.Info(b, ex.Message); return false; } };
             }, 560);
         }
         static bool SectionOn => Labs.On("section") && (Kit.Get("dl.start").Length > 0 || Kit.Get("dl.end").Length > 0);

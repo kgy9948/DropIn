@@ -17,7 +17,7 @@ using Lab = DNCNow.Labs;
 
 namespace DNCNow
 {
-    sealed class MainWindow : KitWindow
+    sealed partial class MainWindow : KitWindow
     {
         string _url = "", _clipSeen; Action _refresh; bool _queued, _choosing; ClipWatch _clip;
         public MainWindow() : base(1100, 740)
@@ -26,16 +26,24 @@ namespace DNCNow
             DragDrop.SetAllowDrop(this, true); AddHandler(DragDrop.DragOverEvent, (s, e) => { e.DragEffects = Body.IsEnabled && (e.DataTransfer.Contains(DataFormat.File) || e.DataTransfer.Contains(DataFormat.Text)) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; }); AddHandler(DragDrop.DropEvent, Dropped);
             if (!Shot.On) { _ = Task.Run(Tools.LookAll); Jobs.Moved += Soon; Tools.Changed += () => Dispatcher.UIThread.Post(() => { if (Page == "tools") RefreshPage(); }); Jobs.AllDone += Done; Closing += (s, e) => { if (!e.Cancel) { _clip?.Dispose(); Jobs.Shutdown(); } }; }
             Shot.Scenes["choose"] = w => { _ = Choose(new Job { Source = "https://example.com/list", ChoiceTitle = "Sample playlist", Choices = Enumerable.Range(1, 12).Select(i => new Entry { Index = i, Title = "Sample track " + i, Duration = 150 + i * 7, Url = "https://example.com/" + i }).ToList() }); return Task.CompletedTask; };
+            Shot.Scenes["split"] = w => { _ = SplitDialog("/home/me/Videos/live.flac", new Media { Path = "/home/me/Videos/live.flac", Duration = 2712, Streams = { new Media.St { Type = "audio", Codec = "flac", Rate = 44100, Ch = 2 } } }, I18n.En ? "0:00 Opening\n4:12 First song\n9:03 Second song\n# 14:20 Talking\n16:45 Third song\n22:10 Encore" : "0:00 여는 곡\n4:12 첫 번째 노래\n9:03 두 번째 노래\n# 14:20 말하는 시간\n16:45 세 번째 노래\n22:10 앙코르"); return Task.CompletedTask; };
+            Shot.Scenes["join"] = w => { _ = JoinFiles(new List<string> { "/home/me/Videos/day 1.mp4", "/home/me/Videos/day 2.mp4", "/home/me/Videos/day 3.mov" }); return Task.CompletedTask; }; Shot.Scenes["rule"] = w => { Kit.Set("dl.name", Names.Own); Kit.Set("dl.rule", I18n.En ? "{by}/{date} {title}" : "{올린 사람}/{날짜} {제목}"); _ = DownloadMore(); return Task.CompletedTask; };
             Shot.Scenes["dlmore"] = w => { _ = DownloadMore(); return Task.CompletedTask; }; Shot.Scenes["cvmore"] = w => { _ = ConvertMore(); return Task.CompletedTask; };
         }
         protected override void OnLeavePage(string key) => _refresh = null;
         protected override bool MustAsk => Jobs.ActiveCount > 0;
-        protected override Task<bool> AskLeave() => Dialogs.Confirm(this, I18n.F("작업 {0}개가 아직 끝나지 않았습니다. 멈추고 끝낼까요?\n\n받던 것은 다음에 '다시 시도' 로 이어받을 수 있습니다.", Jobs.ActiveCount), "끝내기", "계속하기");
+        protected override Task<bool> AskLeave() => Dialogs.Confirm(this, I18n.F("작업 {0}개가 아직 끝나지 않았습니다. 멈추고 끝낼까요?\n\n받던 것은 다음에 '이어받기' 로 이어서 받을 수 있습니다.", Jobs.ActiveCount), "끝내기", "계속하기");
         public override string UpdateBlock => Jobs.ActiveCount > 0 ? I18n.F("작업 {0}개가 끝나지 않았습니다", Jobs.ActiveCount) : null;
         protected override async Task OnReady()
         {
-            Take(NowApp.Args); ClipOn(); await Task.Run(Tools.LookAll); ToolBanner(); AskChoices();
-            if (Tools.CheckDue) { try { await Task.Run(() => Tools.Check(CancellationToken.None)); } catch (UserError ex) { Kit.Log("도구 확인 실패: " + ex.Detail); } ToolBanner(); }
+            Take(NowApp.Args); ClipOn(); await Task.Run(Tools.LookAll); ToolBanner(); LeftBanner(); AskChoices();
+            if (Tools.CheckDue) { try { await Task.Run(() => Tools.Check(CancellationToken.None)); } catch (UserError ex) { Kit.Log("도구 확인 실패: " + ex.Detail); } if (Jobs.Left == 0) ToolBanner(); }
+        }
+        /// <summary>지난번에 받다가 꺼져 멈춘 것이 있으면 이어받을지 물어봄 (저절로 받지는 않음)</summary>
+        void LeftBanner()
+        {
+            if (Jobs.Left == 0 || !Tools.Have(Tool.YtDlp) || Updater.Pending != null) return;
+            Banner(I18n.F("지난번에 받다가 멈춘 것이 {0}개 있습니다.", Jobs.Left), ("이어받기", () => { Jobs.Left = 0; Banner(null); if (Page != "download") ShowPage("download"); foreach (var j in Jobs.List(false).Where(j => j.State == JobState.Paused)) Jobs.Resume(j); }, true), ("나중에", () => { Jobs.Left = 0; Banner(null); }, false));
         }
         public override void OnSecondInstance(string cwd, string[] args) => Take(args, cwd);
         void Take(string[] args, string cwd = null)
@@ -72,36 +80,47 @@ namespace DNCNow
         (Control body, TList list, Control[] tools) JobList(bool convert)
         {
             var list = new TList { Sortable = false, EmptyText = convert ? "파일을 추가하거나 이 창에 끌어다 놓으세요." : "링크를 붙여 넣고 '받기' 를 누르세요. 여러 개도 한 번에 넣을 수 있습니다." }; list.Col(convert ? "파일" : "제목", 280).Col("상태", 170).Col("속도", 90, 1).Col("남은 시간", 80, 1).Col(convert ? "형식" : "형식 · 화질", 150).Col("결과", 200); list.SetRowHeight(34);
-            list.SizeChanged += (s, e) => { double rest = e.NewSize.Width - 500, w = Math.Max(170, rest * 0.55); list.SetWidth(0, w); list.SetWidth(5, Math.Max(150, rest - w)); }; List<Job> Sel() => list.SelectedRows.Select(r => (Job)r.Tag).ToList(); var status = L.Text("", true); status.Margin = new Thickness(0, 6, 0, 0); DockPanel.SetDock(status, Dock.Bottom);
+            list.SizeChanged += (s, e) => { double rest = e.NewSize.Width - 500, w = Math.Max(150, rest * 0.55); list.SetWidth(0, w); list.SetWidth(5, Math.Max(120, rest - w)); }; List<Job> Sel() => list.SelectedRows.Select(r => (Job)r.Tag).ToList(); var status = L.Text("", true); status.Margin = new Thickness(0, 6, 0, 0); DockPanel.SetDock(status, Dock.Bottom);
             var cancel = new TButton("취소", BtnKind.Normal, "close", () => { var x = Sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(convert)).Where(j => j.Active)) Jobs.Cancel(j); }); var retry = new TButton("다시 시도", BtnKind.Normal, "refresh", () => { var x = Sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(convert)).Where(j => j.State == JobState.Failed || j.State == JobState.Cancelled && x.Count > 0)) Jobs.Retry(j); });
+            bool resume = false; var pause = new TButton("잠시 멈춤", BtnKind.Normal, "pause"); pause.Click += (s, e) => { var x = Sel(); foreach (var j in (x.Count > 0 ? x : Jobs.List(false)).ToList()) if (resume) Jobs.Resume(j); else Jobs.Pause(j); };
+            void Turn(List<Job> js, int active, int held) { var pick = Sel().Where(j => j.State == JobState.Paused || j.Active).ToList(); bool to = pick.Count > 0 ? pick.All(j => j.State == JobState.Paused) : active == 0 && held > 0; if (to != resume) { resume = to; pause.Text = to ? "이어받기" : "잠시 멈춤"; pause.Icon = to ? "play" : "pause"; } pause.IsEnabled = active + held > 0; }
             var clear = new TButton("끝난 것 지우기", BtnKind.Normal, "trash", () => Jobs.Remove(Jobs.List(convert).Where(j => j.State is JobState.Done or JobState.Cancelled)));
             list.RowActivated += r => Open((Job)r.Tag); list.KeyDown += (s, e) => { if (e.Key == Key.Delete) { e.Handled = true; Jobs.Remove(Sel().Where(j => !j.Active)); } }; Menus.Context(list, () => Sel() is { Count: > 0 } l ? RowMenu(l) : null);
             _refresh = () =>
             {
-                var js = Jobs.List(convert); js.Reverse(); js = js.OrderBy(j => j.State == JobState.Running ? 0 : j.State == JobState.Waiting ? 1 : 2).ToList();   // 새로 넣은 것이 위
+                var js = Order(Jobs.List(convert));
                 if (list.Rows.Count == js.Count && js.Select((j, i) => ReferenceEquals(list.Rows[i].Tag, j)).All(x => x)) { for (int i = 0; i < js.Count; i++) Fill(list.Rows[i], js[i]); list.RefreshRows(); }
                 else { var was = Sel(); list.SetRows(js.Select(j => Fill(new TRow(j, new string[6]), j))); if (was.Count == 1 && list.Rows.FirstOrDefault(r => r.Tag == was[0]) is { } k) list.SelectedRow = k; }
                 int run = js.Count(j => j.State == JobState.Running), wait = js.Count(j => j.State == JobState.Waiting), done = js.Count(j => j.State == JobState.Done), bad = js.Count(j => j.State == JobState.Failed);
-                status.Text = js.Count == 0 ? "" : I18n.F("진행 {0} · 대기 {1} · 끝남 {2} · 실패 {3}", run, wait, done, bad); cancel.IsEnabled = run + wait > 0; retry.IsEnabled = js.Any(j => j.State is JobState.Failed or JobState.Cancelled); clear.IsEnabled = js.Any(j => j.State is JobState.Done or JobState.Cancelled);
+                status.Text = js.Count == 0 ? "" : I18n.F("진행 {0} · 대기 {1} · 끝남 {2} · 실패 {3}", run, wait, done, bad); int held = js.Count(j => j.State == JobState.Paused); if (held > 0) status.Text += " · " + I18n.F("멈춤 {0}", held); Turn(js, run + wait, held); cancel.IsEnabled = run + wait + held > 0; retry.IsEnabled = js.Any(j => j.State is JobState.Failed or JobState.Cancelled); clear.IsEnabled = js.Any(j => j.State is JobState.Done or JobState.Cancelled);
             };
-            _refresh(); return (new DockPanel { Children = { status, list } }, list, new Control[] { cancel, retry, clear });
+            if (!convert) list.SelectionChanged += () => { var js = Jobs.List(false); Turn(js, js.Count(j => j.Active), js.Count(j => j.State == JobState.Paused)); };
+            _refresh(); return (new DockPanel { Children = { status, list } }, list, convert ? new Control[] { cancel, retry, clear } : new Control[] { cancel, pause, retry, clear });
         }
+        /// <summary>받는 중 → 기다리는 것(받을 차례대로) → 나머지(새것부터)</summary>
+        static List<Job> Order(List<Job> all) => all.Where(j => j.State == JobState.Running).Concat(all.Where(j => j.State == JobState.Waiting)).Concat(Enumerable.Reverse(all.Where(j => !j.Active))).ToList();
         static TRow Fill(TRow r, Job j)
         {
             var c = r.Cells; bool run = j.State == JobState.Running; c[0] = I18n.Keep(j.Title.Length > 0 ? j.Title : j.Convert ? Path.GetFileName(j.Source) : j.Source);
-            c[1] = run ? I18n.T(j.Stage) + (j.Frac > 0.001 ? "  " + (j.Frac * 100).ToString("0") + "%" : "") : I18n.T(j.Choices != null ? "고르기를 기다림" : j.State == JobState.Ready ? "준비됨" : j.State == JobState.Waiting ? "기다리는 중" : j.State == JobState.Done ? "끝남" : j.State == JobState.Failed ? "실패" : "취소함");
+            c[1] = run ? I18n.T(j.Stage) + (j.Frac > 0.001 ? "  " + (j.Frac * 100).ToString("0") + "%" : "") : I18n.T(j.Choices != null ? "고르기를 기다림" : j.State == JobState.Ready ? "준비됨" : j.State == JobState.Waiting ? "기다리는 중" : j.State == JobState.Done ? "끝남" : j.State == JobState.Failed ? "실패" : j.State == JobState.Paused ? "멈춰 둠" : "취소함") + (j.State == JobState.Paused && j.Frac > 0.001 ? "  " + (j.Frac * 100).ToString("0") + "%" : "");
             c[2] = run && j.Speed > 0 ? Kit.Size(j.Speed) + "/s" : run && j.Speed < 0 ? (-j.Speed).ToString("0.0") + "x" : ""; c[3] = run && j.Eta >= 0 ? Fmt.Clock(j.Eta) : ""; c[4] = I18n.T(j.Detail);
-            c[5] = I18n.Keep(j.Choices != null ? I18n.T("두 번 눌러서 고르세요") : j.State == JobState.Failed ? I18n.T(j.Error).Replace("\n", " ") : j.State == JobState.Done && j.Outputs.Count > 0 ? Tilde(j.Outputs[0]) : j.Convert ? "" : j.Site); r.Fore = j.State == JobState.Failed ? T.Danger : j.State == JobState.Done ? T.Good : j.State == JobState.Cancelled ? T.SubText : null; return r;
+            c[5] = I18n.Keep(j.Choices != null ? I18n.T("두 번 눌러서 고르세요") : j.State == JobState.Failed ? I18n.T(j.Error).Replace("\n", " ") : j.State == JobState.Done && j.Outputs.Count > 0 ? Tilde(j.Do == "split" ? Path.GetDirectoryName(j.Outputs[0]) : j.Outputs[0]) : j.Convert ? "" : j.Site); r.Fore = j.State == JobState.Failed ? T.Danger : j.State == JobState.Done ? T.Good : j.State == JobState.Cancelled ? T.SubText : null; return r;
         }
         void Open(Job j)
         {
-            if (j.Choices != null) { _ = Choose(j); return; } if (j.State == JobState.Failed) { _ = ShowError(j); return; } if (j.Outputs.Count > 0) { if (File.Exists(j.Outputs[0])) Kit.Open(j.Outputs[0]); else _ = Dialogs.Info(this, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다."); }
+            if (j.Choices != null) { _ = Choose(j); return; } if (j.State == JobState.Failed) { _ = ShowError(j); return; } if (j.Do == "check") { _ = Dialogs.Info(this, j.Detail); return; } if (j.Outputs.Count > 0) { if (File.Exists(j.Outputs[0])) { if (j.Do == "split") Kit.Open(Path.GetDirectoryName(j.Outputs[0])); else OpenFile(j.Outputs[0]); } else _ = Dialogs.Info(this, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다."); }
         }
+        /// <summary>영상 · 음원 · 그림 · 자막만 바로 열고, 다른 것은 폴더에서 보여 줌</summary>
+        static void OpenFile(string f) { if (Fmt.CanOpen(f)) Kit.Open(f); else Kit.Reveal(f); }
         async Task ShowError(Job j) { if (await Dialogs.Custom(this, "오류 자세히", j.Error, new[] { "다시 시도", "닫기" }, b => { if (!string.IsNullOrWhiteSpace(j.ErrorDetail)) b.Body.Children.Add(new ScrollViewer { MaxHeight = 180, Content = L.Mono(j.ErrorDetail) }); }, 600) == 0) Jobs.Retry(j); }
         (string, string, Action)[] RowMenu(List<Job> js)
         {
-            var j = js[0]; string f = j.Outputs.FirstOrDefault(File.Exists); var m = new List<(string, string, Action)>(); if (js.Count == 1 && f != null) { m.Add(("열기", "play", () => Kit.Open(f))); m.Add(("폴더에서 보기", "folder", () => Kit.Reveal(f))); } if (j.Choices != null) m.Add(("재생목록에서 고르기…", "list", () => _ = Choose(j)));
-            if (js.Any(x => x.Outputs.Any(File.Exists))) m.Add(("변환하기…", "refresh", () => { var fs = js.SelectMany(x => x.Outputs.Where(File.Exists).Take(1)).ToArray(); ShowPage("convert"); AddFiles(fs); })); if (js.Any(x => x.Active)) m.Add(("취소", "close", () => { foreach (var x in js) Jobs.Cancel(x); }));
+            var j = js[0]; string f = j.Outputs.FirstOrDefault(File.Exists); var m = new List<(string, string, Action)>(); if (js.Count == 1 && f != null) { m.Add(("열기", "play", () => OpenFile(f))); m.Add(("폴더에서 보기", "folder", () => Kit.Reveal(f))); } if (j.Choices != null) m.Add(("재생목록에서 고르기…", "list", () => _ = Choose(j)));
+            if (js.Any(x => x.Outputs.Any(File.Exists))) m.Add(("변환하기…", "refresh", () => { var fs = js.SelectMany(x => x.Outputs.Where(File.Exists).Take(1)).ToArray(); ShowPage("convert"); AddFiles(fs); }));
+            var have = js.Select(Media_).Where(x => x != null).Distinct().ToList(); if (have.Count == 1) m.Add(("나눠 담기…", "split", () => _ = SplitFile(have[0]))); if (have.Count > 1 && have.Count <= Join.Max) m.Add(("하나로 합치기…", "compress", () => _ = JoinFiles(have))); if (have.Count > 0) m.Add(("멀쩡한지 검사", "check", () => _ = CheckFiles(have)));
+            if (js.Any(x => x.State == JobState.Waiting)) { m.Add(("먼저 하기", "up", () => Jobs.Move(js, true))); m.Add(("맨 나중에 하기", "down", () => Jobs.Move(js, false))); }
+            if (!j.Convert && js.Any(x => x.Active)) m.Add(("잠시 멈춤", "pause", () => { foreach (var x in js) Jobs.Pause(x); })); if (js.Any(x => x.State == JobState.Paused)) m.Add(("이어받기", "play", () => { foreach (var x in js) Jobs.Resume(x); }));
+            if (js.Any(x => x.Active || x.State == JobState.Paused)) m.Add(("취소", "close", () => { foreach (var x in js) Jobs.Cancel(x); }));
             if (js.Any(x => x.State is JobState.Failed or JobState.Cancelled)) m.Add(("다시 시도", "refresh", () => { foreach (var x in js.Where(x => x.State is JobState.Failed or JobState.Cancelled)) Jobs.Retry(x); })); if (js.Count == 1 && j.State == JobState.Failed) m.Add(("오류 자세히…", "info", () => _ = ShowError(j)));
             if (!j.Convert) m.Add(("링크 복사", "copy", () => _ = NowApp.Copy(_clipSeen = string.Join("\n", js.Select(x => x.Source))))); m.Add(("목록에서 지우기", "trash", () => Jobs.Remove(js))); return m.ToArray();
         }
@@ -116,7 +135,7 @@ namespace DNCNow
             var o = new List<Control>(); bool audio = Kit.GetBool("dl.audio", false); var seg = new TSegment("영상", "음원") { SelectedIndex = audio ? 1 : 0 }; seg.SelectedIndexChanged += (s, e) => { Kit.Set("dl.audio", seg.SelectedIndex == 1); Later(); }; o.Add(seg);
             if (audio) { o.Add(Combo(150, Fmt.DlAudio.Select(x => x.id).ToList(), k => Fmt.DlAudio.First(x => x.id == k).name, "dl.afmt", "mp3", Later)); string f = Kit.Get("dl.afmt", "mp3"); if (!Fmt.Lossless(f) && f != "orig") o.Add(Combo(130, Fmt.Rates.Select(x => x.k).ToList(), k => Fmt.Rates.First(x => x.k == k).name, "dl.kbps", 0)); }
             else { o.Add(Combo(140, Fmt.Heights, Fmt.HeightName, "dl.height", 0)); o.Add(Combo(150, Fmt.DlVideo.Select(x => x.id).ToList(), k => Fmt.DlVideo.First(x => x.id == k).name, "dl.vfmt", "mp4")); }
-            o.Add(new TButton(SectionOn ? "자세히… (구간 켜짐)" : "자세히…", BtnKind.Normal, "settings", async () => { await DownloadMore(); RefreshPage(); })); o.Add(new TButton("정보 · 형식 고르기", BtnKind.Normal, "info", async () => { var u = Fetch.Urls(url.Text); if (u.Count != 1) { await Dialogs.Info(this, "링크 하나를 넣고 누르세요."); return; } if (await ShowInfo(u[0])) url.Text = ""; })); o.Add(Check("재생목록 전체", "dl.playlist", false));
+            o.Add(new TButton(SectionOn ? "자세히… (구간 켜짐)" : "자세히…", BtnKind.Normal, "settings", async () => { await DownloadMore(); RefreshPage(); })); o.Add(PresetButton(false)); o.Add(new TButton("정보 · 형식 고르기", BtnKind.Normal, "info", async () => { var u = Fetch.Urls(url.Text); if (u.Count != 1) { await Dialogs.Info(this, "링크 하나를 넣고 누르세요."); return; } if (await ShowInfo(u[0])) url.Text = ""; })); o.Add(Check("재생목록 전체", "dl.playlist", false));
             var top = new StackPanel { Spacing = 8, Children = { L.Row(new Control[] { url }.Concat(line).ToArray()), L.Row(o.ToArray()), L.Row(Lbl("저장 위치"), Raw(Tilde(Opt.DlDir)), new TButton("바꾸기…", BtnKind.Normal, "folder", async () => { if (await Pick.Folder(this, "저장 위치", Opt.DlDir) is { } d) { if (!Nix.CanWrite(d)) { await Dialogs.Error(this, "저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요."); return; } Opt.DlDir = d; RefreshPage(); } }), new TButton("폴더 열기", BtnKind.Ghost, null, () => OpenDir(Opt.DlDir))), L.Row(tools) } };
             return FillPage("받기", "유튜브를 비롯해 yt-dlp 가 지원하는 1,000곳이 넘는 사이트의 링크를 받습니다. 받아도 되는 콘텐츠만 받으세요.", body, top);
         }
@@ -125,14 +144,21 @@ namespace DNCNow
         {
             try { SectionTimes(new Opt()); } catch (UserError ex) { await Dialogs.Info(this, ex.Message); return false; } if (!await Ready(Tool.YtDlp, Tool.Ffmpeg)) return false;
             if (!Tools.Have(Tool.Deno) && urls.Any(u => Fetch.Host(u).EndsWith("youtube.com") || Fetch.Host(u) == "youtu.be")) await Ready(Tool.Deno);   // 없어도 받을 수는 있음 (화질이 빠질 수 있음)
+            var again = urls.Where(u => Jobs.Had(u, Kit.GetBool("dl.audio", false))).ToList();
+            if (again.Count > 0 && info == null)
+            {
+                bool all = again.Count == urls.Count; int w = await Dialogs.Custom(this, null, I18n.F(urls.Count == 1 ? "이미 받았거나 목록에 있는 링크입니다." : "{0}개 가운데 {1}개는 이미 받았거나 목록에 있습니다.", urls.Count, again.Count), all ? new[] { "그래도 받기", "취소" } : new[] { "새것만 받기", "모두 받기", "취소" }, _ => { }, 460);
+                if (all ? w != 0 : w != 0 && w != 1) return false; if (!all && w == 0) urls = urls.Except(again).ToList();
+            }
             Jobs.Add(urls.Select(u => { var o = Opt.Download(); SectionTimes(o); tweak?.Invoke(o); return new Job { Source = u, Opt = o, Info = info, Title = info?.Title ?? "", Site = info?.Site ?? Fetch.Host(u) }; }).ToList()); return true;
         }
         static TextBlock Hd(string s) { var t = L.Bold(s); t.Margin = new Thickness(0, 8, 0, 0); return t; }
         Task DownloadMore() => Dialogs.Custom(this, "받기 자세히", "여기서 바꾼 것은 다음에 넣는 링크부터 적용됩니다.", new[] { "닫기" }, b =>
         {
-            var c = b.Body.Children; c.Add(Hd("파일")); c.Add(L.Row(Lbl("파일 이름"), Combo(240, Fmt.Names.Select(x => x.id).ToList(), k => Fmt.Names.First(x => x.id == k).name, "dl.name", "title"))); c.Add(Check("제목 · 올린 사람 · 챕터 정보를 파일에 넣기", "dl.tags", true)); c.Add(Check("표지 그림을 파일에 넣기 (MP4 · MKV · MP3 · M4A · OGG · Opus · FLAC)", "dl.cover", true)); c.Add(Check("표지 그림을 따로 저장 (JPG)", "dl.thumbfile", false)); c.Add(Check("재생목록은 제목으로 폴더를 만들어 담기", "dl.plfolder", true));
+            var c = b.Body.Children; var rule = RuleBox(); c.Add(Hd("파일")); c.Add(L.Row(Lbl("파일 이름"), Combo(240, Fmt.Names.Select(x => x.id).Concat(new[] { Names.Own }).ToList(), k => k == Names.Own ? "내가 정한 규칙" : Fmt.Names.First(x => x.id == k).name, "dl.name", "title", () => rule.IsVisible = Kit.Get("dl.name") == Names.Own))); c.Add(rule); c.Add(Check("제목 · 올린 사람 · 챕터 정보를 파일에 넣기", "dl.tags", true)); c.Add(Check("표지 그림을 파일에 넣기 (MP4 · MKV · MP3 · M4A · OGG · Opus · FLAC)", "dl.cover", true)); c.Add(Check("표지 그림을 따로 저장 (JPG)", "dl.thumbfile", false)); c.Add(Check("재생목록은 제목으로 폴더를 만들어 담기", "dl.plfolder", true));
+            var drop = Check("나눈 뒤 통째 파일은 남기지 않기", "dl.splitonly", false); drop.IsEnabled = Kit.GetBool("dl.split", false); c.Add(Hd("나눠 담기")); c.Add(Check("챕터가 있으면 챕터마다 파일로 나누기 (공연 · 앨범 · 강의)", "dl.split", false, () => drop.IsEnabled = Kit.GetBool("dl.split", false))); c.Add(drop);
             c.Add(Hd("영상")); c.Add(Check("H.264 를 먼저 고르기 (오래된 기기용, 유튜브는 1080p 까지)", "dl.h264", false)); c.Add(Check("자막 받기", "dl.subs", false)); c.Add(L.Row(Lbl("자막 언어 (쉼표로 나눔)"), In(160, null, Kit.Get("dl.sublangs", "ko,en"), t => Kit.Set("dl.sublangs", t.Trim())))); c.Add(Check("자동으로 만든 자막도", "dl.autosubs", false)); c.Add(Check("자막을 영상 안에 넣기 (끄면 SRT 파일로)", "dl.subembed", true));
-            if (Lab.On("section")) { c.Add(Hd("일부 구간만 받기")); c.Add(Times("dl.")); } b.CanClose = _ => Fine(b, () => SectionTimes(new Opt()));
+            if (Lab.On("section")) { c.Add(Hd("일부 구간만 받기")); c.Add(Times("dl.")); } b.CanClose = _ => Fine(b, () => { SectionTimes(new Opt()); if (Kit.Get("dl.name") == Names.Own && Names.Bad(Kit.Get("dl.rule", Names.Default)) is { } why) throw new UserError(why); });
         }, 560);
         static Control Times(string k) => L.Row(Lbl("시작"), In(90, null, Kit.Get(k + "start"), t => Kit.Set(k + "start", t.Trim())), Lbl("끝"), In(90, null, Kit.Get(k + "end"), t => Kit.Set(k + "end", t.Trim())), Lbl("예: 1:30 (비우면 처음 · 끝까지)"));
         static bool Fine(Dialogs.Box b, Action a) { try { a(); return true; } catch (UserError ex) { _ = Dialogs.Info(b, ex.Message); return false; } }
@@ -179,16 +205,18 @@ namespace DNCNow
         }
 
         // ───────────── 변환 ─────────────
-        static readonly HashSet<string> MediaExt = new(("mp4 m4v mkv webm mov avi wmv flv ts mts m2ts mpg mpeg vob 3gp 3g2 ogv asf rm rmvb divx f4v mxf y4m gif mp3 m4a aac wav wave ogg oga opus flac wma aif aiff aifc alac ape wv tta ac3 eac3 dts mka amr au caf mp2 mpc dsf dff m4b spx tak").Split(' ').Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
+        static HashSet<string> MediaExt => Fmt.MediaExt;
         static readonly int[] CvHeights = { 0, 2160, 1440, 1080, 720, 480, 360 }, CvFps = { 0, 60, 30, 24, 15 }, CvRates = { 0, 48000, 44100, 32000, 22050, 96000 };
         Control ConvertPage()
         {
             var (body, list, tools) = JobList(true); var o = new List<Control>(); bool video = Kit.GetBool("cv.video", false); var seg = new TSegment("음원으로", "영상으로") { SelectedIndex = video ? 1 : 0 }; seg.SelectedIndexChanged += (s, e) => { Kit.Set("cv.video", seg.SelectedIndex == 1); Later(); }; o.Add(seg);
             if (!video) { string f = Kit.Get("cv.afmt", "mp3"); o.Add(Combo(170, Fmt.CvAudio.Select(x => x.id).ToList(), k => Fmt.CvAudio.First(x => x.id == k).name, "cv.afmt", "mp3", Later)); if (!Fmt.Lossless(f)) o.Add(Combo(140, Fmt.Rates.Select(x => x.k).ToList(), k => Fmt.Rates.First(x => x.k == k).name, "cv.kbps", 0)); }
             else { string f = Kit.Get("cv.vfmt", "mp4"); o.Add(Combo(190, Fmt.CvVideo.Select(x => x.id).ToList(), k => Fmt.CvVideo.First(x => x.id == k).name, "cv.vfmt", "mp4", Later)); o.Add(Combo(140, CvHeights, h => h == 0 ? (f == "gif" ? "480p" : "원본 크기") : Fmt.HeightName(h), "cv.height", 0)); if (f != "gif") o.Add(Combo(150, new[] { 0, 1, 2 }, q => q == 0 ? "화질 높게" : q == 1 ? "화질 보통" : "크기 작게", "cv.quality", 1)); }
-            o.Add(new TButton(Kit.Get("cv.start").Length > 0 || Kit.Get("cv.end").Length > 0 ? "자세히… (구간 켜짐)" : "자세히…", BtnKind.Normal, "settings", async () => { await ConvertMore(); RefreshPage(); }));
+            o.Add(new TButton(Kit.Get("cv.start").Length > 0 || Kit.Get("cv.end").Length > 0 ? "자세히… (구간 켜짐)" : "자세히…", BtnKind.Normal, "settings", async () => { await ConvertMore(); RefreshPage(); })); o.Add(PresetButton(true));
+            List<string> Picked() { var x = list.SelectedRows.Select(r => (Job)r.Tag).ToList(); if (x.Count == 0) x = Jobs.List(true).Where(j => j.State == JobState.Ready).ToList(); return x.Select(Media_).Where(f => f != null).Distinct().ToList(); }
             var top = new StackPanel { Spacing = 8, Children = {
-                L.Row(new TButton("변환 시작", BtnKind.Primary, "play", () => _ = StartConvert(list.SelectedRows.Select(r => (Job)r.Tag).ToList())), new TButton("파일 추가…", BtnKind.Normal, "file", async () => { if (await Pick.Open(this, "변환할 파일을 고르세요", true, null, ("영상 · 음원", MediaExt.SelectMany(x => new[] { "*" + x, "*" + x.ToUpperInvariant() }).ToArray()), ("모든 파일", new[] { "*" })) is { Length: > 0 } f) AddFiles(f); }), new TButton("폴더 추가…", BtnKind.Normal, "folder", async () => { if (await Pick.Folder(this, "폴더 추가…", Opt.DlDir) is { } d) AddFiles(new[] { d }); })), L.Row(o.ToArray()),
+                L.Row(new TButton("변환 시작", BtnKind.Primary, "play", () => _ = StartConvert(list.SelectedRows.Select(r => (Job)r.Tag).ToList())), new TButton("파일 추가…", BtnKind.Normal, "file", async () => { if (await Pick.Open(this, "변환할 파일을 고르세요", true, null, ("영상 · 음원", MediaExt.SelectMany(x => new[] { "*" + x, "*" + x.ToUpperInvariant() }).ToArray()), ("모든 파일", new[] { "*" })) is { Length: > 0 } f) AddFiles(f); }), new TButton("폴더 추가…", BtnKind.Normal, "folder", async () => { if (await Pick.Folder(this, "폴더 추가…", Opt.DlDir) is { } d) AddFiles(new[] { d }); }),
+                    new TButton("나눠 담기…", BtnKind.Normal, "split", () => { var f = Picked(); _ = f.Count == 1 ? SplitFile(f[0]) : Dialogs.Info(this, "나눌 파일 하나를 추가하거나 목록에서 고르고 누르세요."); }), new TButton("하나로 합치기…", BtnKind.Normal, "compress", () => { var f = Picked(); _ = f.Count > 1 ? JoinFiles(f) : Dialogs.Info(this, "합칠 파일을 두 개 이상 추가하거나 목록에서 고르고 누르세요."); })), L.Row(o.ToArray()),
                 L.Row(Lbl("저장 위치"), Opt.CvDir.Length == 0 ? L.Text("원본 파일 옆") : Raw(Tilde(Opt.CvDir)), new TButton("바꾸기…", BtnKind.Normal, "folder", async () => { if (await Pick.Folder(this, "저장 위치", Opt.CvDir.Length > 0 ? Opt.CvDir : Opt.DlDir) is { } d) { Opt.CvDir = d; RefreshPage(); } }), Opt.CvDir.Length > 0 ? new TButton("원본 옆에", BtnKind.Ghost, null, () => { Opt.CvDir = ""; RefreshPage(); }) : null), L.Row(tools) } };
             return FillPage("변환", "가진 파일이나 받은 파일을 다른 형식으로 바꿉니다. 원본은 그대로 두고 새 파일을 만듭니다.", body, top);
         }
@@ -273,7 +301,7 @@ namespace DNCNow
         {
             f.Children.Add(new TCard("받기").Row("동시에 받기", Combo(160, new[] { 1, 2, 3, 4, 5 }, n => I18n.F("{0}개", n), "dl.parallel", 2, Jobs.Pump)).Row("한 파일을 나눠 받기", Combo(160, new[] { 1, 2, 4, 8, 16 }, n => n == 1 ? "나누지 않음" : I18n.F("{0}조각", n), "dl.fragments", 4)).Row("속도 제한", Combo(160, new[] { 0, 1, 2, 5, 10, 20, 50 }, n => n == 0 ? "없음" : n + " MB/s", "dl.limit", 0)));
             f.Children.Add(new TCard("변환").Row("동시에 변환", Combo(160, new[] { 1, 2, 3, 4 }, n => I18n.F("{0}개", n), "cv.parallel", 1, Jobs.Pump)).Full(Check("CPU 로 영상을 인코딩할 때 다른 프로그램에 양보하기 (낮은 우선순위)", "cv.low", true)));
-            f.Children.Add(new TCard("알림 · 기록").Full(Check("다 끝나면 알림 보내기 (다른 창을 쓰고 있을 때)", "notify", true), new TButton("받기 · 변환 기록 모두 지우기", BtnKind.Normal, "trash", () => { foreach (bool b in new[] { false, true }) Jobs.Remove(Jobs.List(b).Where(j => !j.Active)); _ = Dialogs.Info(this, "기록을 지웠습니다. 받은 파일은 그대로 있습니다."); }), Rights()));
+            f.Children.Add(new TCard("알림 · 기록").Full(Check("다 끝나면 알림 보내기 (다른 창을 쓰고 있을 때)", "notify", true), new TButton("받기 · 변환 기록 모두 지우기", BtnKind.Normal, "trash", () => { foreach (bool b in new[] { false, true }) Jobs.Remove(Jobs.List(b).Where(j => !j.Active && j.State != JobState.Paused)); _ = Dialogs.Info(this, "기록을 지웠습니다. 받은 파일과 잠시 멈춘 것은 그대로 있습니다."); }), Rights()));
         }
         string _first; public override IEnumerable<WizardStep> WizardSteps()
         {

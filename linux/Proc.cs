@@ -98,6 +98,17 @@ namespace DNCNow
             string d = Path.Combine(target, ".dncnow-" + id); try { Directory.CreateDirectory(d); }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or ArgumentException or NotSupportedException) { throw new UserError((ex.HResult & 0xFFFF) == 28 ? "저장할 드라이브에 남은 공간이 없습니다." : "저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요.", ex.Message); } return d;
         }
+        /// <summary>그 폴더에 더 쓸 수 있는 크기 (모르면 -1)</summary>
+        public static double Free(string dir) { try { return new DriveInfo(dir).AvailableFreeSpace; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return -1; } }
+        /// <summary>여러 파일을 새 폴더 하나에 담아 저장 위치로. 같은 이름의 폴더가 있으면 번호를 붙임</summary>
+        public static List<string> PublishDir(IList<string> files, string name, string target)
+        {
+            lock (MoveLock)
+            {
+                Directory.CreateDirectory(target); string d = Path.Combine(target, name); for (int n = 2; Nix.Stat(d) != null; n++) d = Path.Combine(target, name + " (" + n + ")");
+                Directory.CreateDirectory(d); var r = new List<string>(); foreach (var f in files) { var to = Path.Combine(d, Path.GetFileName(f)); File.Move(f, to); r.Add(to); } return r;
+            }
+        }
         static readonly object MoveLock = new();
         /// <summary>작업 폴더의 결과를 저장 위치로. 같은 이름이 있으면 전부 같은 번호를 붙임 (덮어쓰지 않음: 다른 프로그램이 그 사이에 만들어도)</summary>
         public static List<string> Publish(IList<string> files, string mainBase, string target)

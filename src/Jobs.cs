@@ -11,7 +11,7 @@ using NowKit;
 
 namespace DNCNow
 {
-    public enum JobState { Ready, Waiting, Running, Done, Failed, Cancelled }
+    public enum JobState { Ready, Waiting, Running, Done, Failed, Cancelled, Paused }
 
     public sealed class Job
     {
@@ -28,7 +28,9 @@ namespace DNCNow
         public Info Info;                  // 미리 읽어 둔 정보 (저장하지 않음)
         public List<Entry> Choices;        // 고르기를 기다리는 재생목록
         public string ChoiceTitle;
-        internal CancellationTokenSource Cts;
+        internal CancellationTokenSource Cts; internal bool Pausing;
+        /// <summary>변환이 아닌 일: split(나눠 담기) · join(하나로 합치기) · check(검사). 비었으면 보통 변환</summary>
+        public string Do => Convert ? Opt.S("do") : "";
         public bool Active => State == JobState.Waiting || State == JobState.Running;
         /// <summary>저장할 곳</summary>
         public string Target
@@ -67,7 +69,12 @@ namespace DNCNow
             foreach (var j in js.ToList()) { Cancel(j); lock (Lock) _all.Remove(j); if (j.State != JobState.Running) Clean(j); }
             Changed();
         }
-        static void Clean(Job j) { var w = j.WorkDir; j.WorkDir = null; if (w != null && Path.GetFileName(w).StartsWith(".dncnow-")) Files.Drop(w); }
+        static void Clean(Job j) { var w = j.WorkDir; j.WorkDir = null; if (Mine(w, j.Id)) Files.Drop(w); }
+        /// <summary>이 작업이 만든 폴더가 맞는지 (기록 파일이 잘못돼도 다른 폴더를 지우지 않게)</summary>
+        static bool Mine(string w, string id)
+        {
+            try { return w != null && System.Text.RegularExpressions.Regex.IsMatch(id ?? "", "^[0-9a-f]{8}$") && Path.IsPathRooted(w) && Path.GetFileName(w) == ".dncnow-" + id && (!Directory.Exists(w) || (File.GetAttributes(w) & FileAttributes.ReparsePoint) == 0); } catch { return false; }
+        }
 
         static bool HasPart(string w) { try { return w != null && Directory.Exists(w) && Directory.EnumerateFiles(w).Any(f => !Path.GetFileName(f).StartsWith(".") && new FileInfo(f).Length > 0); } catch { return false; } }
 
@@ -76,17 +83,39 @@ namespace DNCNow
             lock (Lock)
             {
                 if (j.State == JobState.Running) { j.Stage = "취소하는 중"; j.Cts?.Cancel(); j.Touch(); return; }
-                if (j.State != JobState.Waiting) return;
+                if (j.State != JobState.Waiting && j.State != JobState.Paused) return;
                 j.State = JobState.Cancelled; j.Error = "";
             }
             Clean(j); Changed();
         }
+        /// <summary>받는 것을 잠시 멈춤: 받은 만큼은 두었다가 Resume 에서 이어서</summary>
+        public static void Pause(Job j)
+        {
+            if (j.Convert) return;
+            lock (Lock)
+            {
+                if (j.State == JobState.Running) { j.Pausing = true; j.Stage = "멈추는 중"; j.Cts?.Cancel(); j.Touch(); return; }
+                if (j.State != JobState.Waiting) return;
+                j.State = JobState.Paused;
+            }
+            Changed();
+        }
+        public static void Resume(Job j) { if (j.State == JobState.Paused) Retry(j); }
+        /// <summary>기다리는 것들 가운데 맨 앞으로 (first) 또는 맨 뒤로</summary>
+        public static void Move(IEnumerable<Job> js, bool first)
+        {
+            var l = js.Where(j => j.State == JobState.Waiting).ToList();
+            lock (Lock) { foreach (var j in l) _all.Remove(j); int i = first ? _all.FindIndex(j => j.State == JobState.Waiting) : -1; if (i < 0) _all.AddRange(l); else _all.InsertRange(i, l); }
+            Changed();
+        }
+        /// <summary>이미 넣었거나 받아 둔 링크인지 (영상 · 음원을 따로 봄)</summary>
+        public static bool Had(string url, bool audio) { lock (Lock) return _all.Any(j => !j.Convert && j.Source == url && j.Opt.B("audio") == audio && (j.Active || j.State == JobState.Paused || j.State == JobState.Done && j.Outputs.Any(File.Exists))); }
         public static void Retry(Job j)
         {
             lock (Lock)
             {
                 if (j.Active) return;
-                j.State = JobState.Waiting; j.Error = j.ErrorDetail = j.Stage = ""; j.Frac = 0; j.Speed = 0; j.Eta = -1; j.Info = null; j.Choices = null; j.Outputs.Clear();
+                j.Pausing = false; j.State = JobState.Waiting; j.Error = j.ErrorDetail = j.Stage = ""; j.Frac = 0; j.Speed = 0; j.Eta = -1; j.Info = null; j.Choices = null; j.Outputs.Clear();
             }
             Changed();
         }
@@ -122,7 +151,7 @@ namespace DNCNow
                 if (Environment.TickCount - last > 100 || f < 0) { last = Environment.TickCount; j.Touch(); }
             };
             try { st = Execute(j, rep) ? JobState.Done : JobState.Ready; j.Frac = 1; }
-            catch (OperationCanceledException) { st = JobState.Cancelled; }
+            catch (OperationCanceledException) { st = j.Pausing ? JobState.Paused : JobState.Cancelled; }
             catch (UserError ex) { j.Error = ex.Message; j.ErrorDetail = ex.Detail ?? ""; }
             catch (Exception ex)
             {
@@ -130,16 +159,16 @@ namespace DNCNow
                 j.Error = b is IOException && ((b.HResult & 0xFFFF) == 112 || Path.DirectorySeparatorChar == '/' && (b.HResult & 0xFFFF) == 28) ? "저장할 드라이브에 남은 공간이 없습니다." : b is UnauthorizedAccessException ? "저장 위치에 쓸 수 없습니다. 다른 폴더를 고르세요." : b.Message;
                 j.ErrorDetail = b.GetType().Name + ": " + b.Message;
             }
-            if (st == JobState.Failed && j.Cts.IsCancellationRequested) st = JobState.Cancelled;
+            if (st == JobState.Failed && j.Cts.IsCancellationRequested) st = j.Pausing ? JobState.Paused : JobState.Cancelled;
             // 받다가 실패한 것은 이어받을 수 있게 작업 폴더를 남김 (다시 시도하면 이어서, 목록에서 지우면 함께 지움)
-            if (st != JobState.Failed || j.Convert || !HasPart(j.WorkDir)) Clean(j);
+            if (st != JobState.Failed && st != JobState.Paused || j.Convert || !HasPart(j.WorkDir)) Clean(j);
             // 기록에는 주소 · 파일 이름을 남기지 않음 (버그 리포트에 들어갈 수 있으므로)
-            Kit.Log((j.Convert ? "변환 " : "받기 ") + (j.Convert ? j.Opt.S("fmt") : j.Site.Length > 0 ? j.Site : Fetch.Host(j.Source)) + " → " + st + (st == JobState.Failed ? ": " + j.Error : ""));
+            Kit.Log((j.Convert ? "변환 " : "받기 ") + (j.Convert ? (j.Do + " " + j.Opt.S("fmt")).Trim() : j.Site.Length > 0 ? j.Site : Fetch.Host(j.Source)) + " → " + st + (st == JobState.Failed ? ": " + j.Error : ""));
             bool gone, idle;
             lock (Lock) { j.State = st; if (st != JobState.Failed) { j.Error = ""; } j.Stage = ""; j.Speed = 0; j.Eta = -1; j.Info = null; gone = !_all.Contains(j); idle = !_all.Any(x => x.Active); }
             if (gone) Clean(j);
             Changed();
-            if (idle && st != JobState.Cancelled) AllDone?.Invoke();
+            if (idle && st != JobState.Cancelled && st != JobState.Paused) AllDone?.Invoke();
         }
 
         /// <summary>true = 끝남, false = 재생목록이라 고르기를 기다림</summary>
@@ -149,15 +178,19 @@ namespace DNCNow
             if (j.Convert)
             {
                 if (!File.Exists(j.Source)) throw new UserError("파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.");
+                if (j.Do == "check") { j.Detail = Check.Run(j.Source, rep, ct); return true; }
                 j.WorkDir = Files.Work(j.Target, j.Id); SaveSoon();
+                if (j.Do == "split") { j.Outputs = Cut.Run(j.Source, j.Opt, j.WorkDir, j.Target, rep, d => j.Detail = d, ct); return true; }
+                if (j.Do == "join") { j.Outputs = new List<string> { Join.Run(j.Opt, j.WorkDir, j.Target, rep, d => j.Detail = d, ct) }; return true; }
                 j.Outputs = new List<string> { Conv.Run(j.Source, j.Opt, j.WorkDir, j.Target, rep, d => j.Detail = d, ct) };
                 return true;
             }
             Tools.Need(Tool.YtDlp, Tool.Ffmpeg);
             bool wantAll = j.Opt.B("playlist") && !j.Opt.B("single");
-            j.WorkDir = Files.Work(j.Target, j.Id); SaveSoon();
+            if (!Mine(j.WorkDir, j.Id) || !Directory.Exists(j.WorkDir)) j.WorkDir = Files.Work(j.Target, j.Id);   // 이어받을 것이 있으면 그 폴더에서
+            SaveSoon();
             var inf = j.Info ?? Fetch.Read(j.Source, wantAll, j.WorkDir, ct);
-            j.Site = inf.Site; if (inf.Title.Length > 0) j.Title = inf.Title; j.Touch();
+            j.Site = inf.Site; if (inf.Title.Length > 0) j.Title = inf.Title; j.Touch(); SaveSoon();   // 갑자기 꺼져도 주소 대신 제목이 남게
             if (inf.IsPlaylist)
             {
                 if (inf.Entries == null) j.Opt = j.Opt.Copy().Set("multi", true).Set("pltitle", inf.Title);
@@ -206,19 +239,34 @@ namespace DNCNow
                 l = _all.Select(j => (object)new Dictionary<string, object>
                 {
                     ["id"] = j.Id, ["convert"] = j.Convert, ["source"] = j.Source, ["title"] = j.Title, ["site"] = j.Site, ["detail"] = j.Detail, ["error"] = j.Error, ["errdetail"] = j.ErrorDetail, ["state"] = j.State.ToString(),
-                    ["opt"] = j.Opt.D, ["outputs"] = j.Outputs.Cast<object>().ToList(), ["work"] = j.WorkDir, ["added"] = j.Added.ToString("o"),
+                    ["opt"] = j.Opt.D, ["outputs"] = j.Outputs.Cast<object>().ToList(), ["work"] = j.WorkDir, ["added"] = j.Added.ToString("o"), ["frac"] = j.State == JobState.Running || j.State == JobState.Paused ? Math.Round(j.Frac, 3) : 0.0,
                 }).ToList();
             }
             lock (SaveLock)
-                try { string t = FileName + ".tmp"; File.WriteAllText(t, MiniJson.Write(l), new UTF8Encoding(false)); if (File.Exists(FileName)) File.Replace(t, FileName, null); else File.Move(t, FileName); }
+                try
+                {
+                    // 디스크까지 쓴 다음에 바꿔 넣고 바로 전 것을 하나 남김 (쓰다가 꺼지거나 공간이 모자라도 목록을 잃지 않게)
+                    string t = FileName + ".tmp"; var b = new UTF8Encoding(false).GetBytes(MiniJson.Write(l));
+                    using (var f = new FileStream(t, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(b, 0, b.Length); f.Flush(true); }
+                    if (File.Exists(FileName)) File.Replace(t, FileName, FileName + ".bak"); else File.Move(t, FileName);
+                }
                 catch (Exception ex) { Kit.Log("대기열 저장 실패: " + ex.Message); }
         }
+        /// <summary>지난번에 받다가 꺼져 멈춘 것의 수 (켤 때 이어받을지 물어봄)</summary>
+        public static int Left;
         public static void Load()
         {
             try
             {
-                if (!File.Exists(FileName)) return;
-                foreach (var d in (MiniJson.Arr(MiniJson.Parse(File.ReadAllText(FileName, Encoding.UTF8))) ?? new List<object>()).Select(MiniJson.Obj).Where(x => x != null))
+                if (!File.Exists(FileName) && !File.Exists(FileName + ".bak")) { Fetch.Sweep(new string[0]); return; }
+                List<object> all = null;
+                foreach (var f in new[] { FileName, FileName + ".bak" })
+                {
+                    try { if (File.Exists(f)) all = MiniJson.Arr(MiniJson.Parse(File.ReadAllText(f, Encoding.UTF8))); } catch (Exception ex) { Kit.Log("대기열 읽기 실패: " + ex.Message); }
+                    if (all != null) break;
+                    if (f == FileName && File.Exists(f)) try { File.Copy(f, f + ".broken", true); } catch { }   // 깨진 것은 남겨 두고 바로 전 것으로
+                }
+                foreach (var d in (all ?? new List<object>()).Select(MiniJson.Obj).Where(x => x != null))
                 {
                     var j = new Job
                     {
@@ -227,11 +275,14 @@ namespace DNCNow
                         Outputs = (MiniJson.Arr(MiniJson.Get(d, "outputs")) ?? new List<object>()).OfType<string>().ToList(),
                     };
                     Enum.TryParse(MiniJson.Str(d, "state"), out j.State);
+                    j.Frac = Math.Max(0, Math.Min(1, MiniJson.Num(d, 0, "frac")));
                     if (DateTime.TryParse(MiniJson.Str(d, "added"), null, DateTimeStyles.RoundtripKind, out var a)) j.Added = a;
-                    if (j.Active) { j.State = JobState.Failed; j.Error = "앱이 꺼져 멈췄습니다. '다시 시도' 를 누르면 이어서 받습니다."; j.ErrorDetail = ""; if (j.Convert) { Clean(j); j.Error = "앱이 꺼져 멈췄습니다."; } }
+                    if (!Mine(j.WorkDir, j.Id)) j.WorkDir = null;
+                    if (j.Active) { if (j.Convert) { j.State = JobState.Failed; Clean(j); j.Error = "앱이 꺼져 멈췄습니다."; j.ErrorDetail = ""; } else { j.State = JobState.Paused; Left++; } }
                     if (j.State == JobState.Ready && !j.Convert) { j.State = JobState.Cancelled; Clean(j); }   // 고르던 재생목록
                     _all.Add(j);
                 }
+                Fetch.Sweep(_all.Where(j => j.WorkDir != null).Select(j => j.WorkDir));
                 Bump();
             }
             catch (Exception ex) { Kit.Log("대기열 읽기 실패: " + ex.Message); }

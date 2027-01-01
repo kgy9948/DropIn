@@ -18,7 +18,8 @@
 - 유튜브를 비롯해 [yt-dlp 가 지원하는 사이트](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) (1,000곳 이상)
 - 영상: MP4 · MKV · WebM · 원본 그대로, 360p ~ 8K / 음원: MP3 · M4A · OGG · Opus · FLAC · WAV · 원본 그대로, 96 ~ 320 kbps
 - 재생목록에서 골라 받기 (폴더 · 순서 번호), 링크 여러 개를 한 번에
-- 대기열: 진행률 · 속도 · 남은 시간, 취소, 다시 시도(이어받기), 동시에 1 ~ 5개, 속도 제한
+- 대기열: 진행률 · 속도 · 남은 시간, 잠시 멈춤 · 이어받기(앱을 껐다 켜도), 차례 바꾸기, 동시에 1 ~ 5개, 속도 제한
+- 파일 이름을 조각으로 정하기 (`{올린 사람}/{날짜} {제목}`), 챕터마다 파일로 나눠 받기, 자주 쓰는 설정 저장
 - 제목 · 올린 사람 · 챕터 · 표지를 파일에 넣기, 자막(영상 안에 또는 SRT), 받기 전에 형식 직접 고르기
 - 저장 위치 바꾸기, 같은 이름이 있으면 번호를 붙여 덮어쓰지 않음, 받는 중인 조각이 폴더에 흩어지지 않음
 
@@ -29,7 +30,13 @@
 - GPU 인코딩 (AMD · NVIDIA · Intel), 안 되면 저절로 CPU 로. H.264 · HEVC · AV1
 - 화질 · 크기 · 초당 장면 수 · 음질 · 샘플 레이트 · 채널 · 구간 자르기, HDR 을 H.264 로 바꿀 때 색 맞춤
 
-**실험실** (모두 기본 꺼짐): 복사한 링크 알아채기 · 일부 구간만 받기 · 광고 구간 빼기(SponsorBlock) · 로그인 쿠키 파일 · 재생목록에서 이미 받은 것 건너뛰기 · 목표 크기에 맞춰 변환 · 소리 크기 고르게 · yt-dlp 미리보기 판
+**나눠 담기 · 합치기 · 검사**
+- 긴 파일 하나를 제목이 붙은 여러 파일로: 영상 설명의 곡 목록을 붙여 넣거나, 챕터 · CUE · 조용한 곳 · 같은 길이로 나눔. 번호 · 제목 · 앨범 · 가수 정보까지
+- 여러 파일을 차례대로 이어 하나로 (파일마다 챕터), 파일이 깨졌거나 끝이 잘렸는지 검사
+
+<p><img src="docs/img/split-light.png" width="60%" alt="나눠 담기 창"></p>
+
+**실험실** (모두 기본 꺼짐): 장면마다 나누기 · 복사한 링크 알아채기 · 일부 구간만 받기 · 광고 구간 빼기(SponsorBlock) · 로그인 쿠키 파일 · 재생목록에서 이미 받은 것 건너뛰기 · 목표 크기에 맞춰 변환 · 소리 크기 고르게 · yt-dlp 미리보기 판
 
 그 밖에: 심플 다크 / 심플 라이트 / 자동, 한국어 · English, 포터블, CLI, 앱 자체 업데이트
 
@@ -49,6 +56,9 @@ DropIn 은 아래 오픈소스 도구를 **처음 한 번** 공식 GitHub 릴리
 dropin get <링크>... [-f mp4|mkv|webm|orig] [--res 1080] [-o 폴더] [--playlist]
 dropin get <링크>... -a mp3|m4a|ogg|opus|flac|wav [-b 320] [-o 폴더]
 dropin convert <파일>... -f mp3|mp4|wav|ogg|… [-b 192] [--res 720] [--from 0:10] [--to 1:20] [-o 폴더]
+dropin split <파일> [--list 목록.txt|목록.cue | --silence 초 | --every 분] [-f mp3] [-o 폴더]
+dropin join <파일>... -f mp3|mp4|… [--name 이름] [-o 폴더]
+dropin check <파일>...
 dropin info <링크> [--json]
 dropin tools [install|update]
 ```
@@ -69,7 +79,9 @@ dotnet build -c Release
 ## English
 - **Download** from YouTube and [every site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md): video as MP4, MKV, WebM or original (360p to 8K), audio as MP3, M4A, OGG, Opus, FLAC, WAV or original. Playlists with a picker, queue with progress, cancel and resume, subtitles, cover art, tags, and manual format choice.
 - **Convert** files to MP3, M4A, WAV, OGG, FLAC, Opus, ALAC, AIFF, WMA, AC-3, MP4, MKV, WebM, MOV, AVI, WMV or GIF. Batch conversion, stream copy when nothing needs to change, GPU encoding with CPU fallback.
-- **Labs** (all off by default): copied-link prompt, partial download, SponsorBlock, cookie file, skip finished playlist items, target file size, loudness, yt-dlp nightly.
+- **Split** one long file into named, tagged files from a pasted track list, chapters, a CUE file, silence or equal length. **Join** several files into one with chapters. **Check** a file for damage or a cut-off end.
+- **Pause and resume**, also after a restart; your own file name rule with a preview; presets.
+- **Labs** (all off by default): split by scene, copied-link prompt, partial download, SponsorBlock, cookie file, skip finished playlist items, target file size, loudness, yt-dlp nightly.
 - **Tools** (yt-dlp, FFmpeg, Deno) are fetched once from their official GitHub releases, checked against the published SHA-256, and updated inside the app.
 - Dark, light and automatic themes; Korean and English; portable mode; command line.
 

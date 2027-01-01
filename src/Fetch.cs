@@ -49,6 +49,34 @@ namespace DNCNow
         }
         public static string Host(string url) { try { var h = new Uri(url).Host; return h.StartsWith("www.") ? h.Substring(4) : h; } catch { return ""; } }
 
+        /// <summary>집 · 회사 안쪽이나 이 PC 를 가리키는 주소인지 (공유기 설정 화면 등)</summary>
+        public static bool Inside(string url)
+        {
+            string h; try { h = new Uri(url).DnsSafeHost.Trim('[', ']').TrimEnd('.').ToLowerInvariant(); } catch { return true; }
+            if (System.Net.IPAddress.TryParse(h, out var ip))
+            {
+                var b = ip.GetAddressBytes();
+                if (b.Length == 16 && b.Take(10).All(x => x == 0) && b[10] == 255 && b[11] == 255) b = b.Skip(12).ToArray();   // ::ffff:192.168.0.1
+                if (b.Length == 4) return b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] == 169 && b[1] == 254 || b[0] == 172 && b[1] >= 16 && b[1] < 32 || b[0] == 192 && b[1] == 168 || b[0] == 100 && b[1] >= 64 && b[1] < 128;
+                return System.Net.IPAddress.IsLoopback(ip) || b.All(x => x == 0) || (b[0] & 0xFE) == 0xFC || b[0] == 0xFE && (b[1] & 0xC0) == 0x80;
+            }
+            return !h.Contains(".") || Regex.IsMatch(h, @"\.(local|localhost|lan|home|internal|intranet|home\.arpa)$");
+        }
+
+        /// <summary>한 번 부르는 동안만 쓰는 나만의 폴더: 로그인 쿠키와 (쿠키가 섞여 있을 수 있는) 영상 정보를 받는 폴더에 남기지 않음</summary>
+        sealed class Secret : IDisposable
+        {
+            public readonly string Dir = Path.Combine(Path.GetDirectoryName(Tools.Root), "run-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+            public Secret() { Directory.CreateDirectory(Dir); }
+            public void Dispose() => Files.Drop(Dir);
+        }
+        /// <summary>앱이 갑자기 꺼져 남은 것 치우기: 하루가 지난 나만의 폴더, 예전 판이 받는 폴더에 남긴 쿠키 · 정보</summary>
+        public static void Sweep(IEnumerable<string> works)
+        {
+            try { var d = Path.GetDirectoryName(Tools.Root); if (Directory.Exists(d)) foreach (var x in Directory.GetDirectories(d, "run-*")) if ((DateTime.UtcNow - Directory.GetCreationTimeUtc(x)).TotalHours > 24) Files.Drop(x); } catch (Exception ex) { Kit.Log("치우기: " + ex.Message); }
+            foreach (var w in works) foreach (var n in new[] { ".cookies.txt", ".info.json" }) try { var f = Path.Combine(w, n); if (File.Exists(f)) File.Delete(f); } catch { }
+        }
+
         // ── 공통 인자 ──
         static List<string> Common(string work)
         {
@@ -74,9 +102,13 @@ namespace DNCNow
         {
             Tools.Need(Tool.YtDlp);
             if (Urls(url).Count != 1) throw new UserError("올바른 링크가 아닙니다. https:// 로 시작하는 주소를 붙여 넣으세요.");
-            var a = Common(work);
-            a.AddRange(new[] { "-J", "--flat-playlist", playlist ? "--yes-playlist" : "--no-playlist", "--", url });
-            int code = Proc.Capture(Tools.Path_(Tool.YtDlp), a, work, out var o, out var err, ct);
+            int code; string o, err;
+            using (var own = new Secret())
+            {
+                var a = Common(own.Dir);
+                a.AddRange(new[] { "-J", "--flat-playlist", playlist ? "--yes-playlist" : "--no-playlist", "--", url });
+                code = Proc.Capture(Tools.Path_(Tool.YtDlp), a, work, out o, out err, ct);
+            }
             string line = o.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("{"));
             Dictionary<string, object> d = null;
             if (line != null) try { d = MiniJson.Obj(MiniJson.Parse(line)); } catch { }
@@ -84,7 +116,7 @@ namespace DNCNow
             var inf = new Info { Raw = d, Json = line };
             if (inf.IsPlaylist)
             {
-                inf.Entries = new List<Entry>(); int n = 0;
+                inf.Entries = new List<Entry>(); int n = 0; bool outside = !Inside(url);
                 foreach (var x in MiniJson.Arr(MiniJson.Get(d, "entries")) ?? new List<object>())
                 {
                     n++;
@@ -92,6 +124,7 @@ namespace DNCNow
                     string u = MiniJson.Str(e, "url") ?? MiniJson.Str(e, "webpage_url");
                     if (MiniJson.Str(e, "_type") == null) u = MiniJson.Str(e, "webpage_url") ?? u;   // 이미 다 읽은 항목이면 페이지 주소
                     if (u == null || Urls(u).Count != 1) continue;
+                    if (outside && Inside(u)) { Kit.Log("목록 속의 안쪽 주소를 뺌 (" + inf.Site + ")"); continue; }   // 인터넷의 목록이 집 공유기 같은 곳을 열게 하지 못하게
                     inf.Entries.Add(new Entry { Url = u, Title = MiniJson.Str(e, "title") ?? u, Duration = MiniJson.Num(e, 0, "duration"), Index = n, Key = (MiniJson.Str(e, "ie_key") ?? MiniJson.Str(e, "extractor_key") ?? inf.Site) + " " + (MiniJson.Str(e, "id") ?? u) });
                 }
                 // 한 쪽에 여러 영상이 있는데 주소가 모두 같은 사이트: 따로 넣으면 같은 것만 되풀이되므로 묶어서 한 작업으로
@@ -108,9 +141,9 @@ namespace DNCNow
         }
 
         // ── ② 받기 ──
-        public static List<string> Args(Opt o, string work, string infoFile, string url)
+        public static List<string> Args(Opt o, string work, string own, string infoFile, string url, string name = null)
         {
-            var a = Common(work);
+            var a = Common(own);
             a.AddRange(new[] { "--no-simulate", "--progress", "--no-mtime", "--no-overwrites", "--continue", "--concurrent-fragments", ((int)Math.Max(1, Math.Min(16, Kit.GetNum("dl.fragments", 4)))).ToString() });
             int lim = (int)Kit.GetNum("dl.limit", 0);   // MB/s
             if (lim > 0) { a.Add("--limit-rate"); a.Add(lim + "M"); }
@@ -140,7 +173,8 @@ namespace DNCNow
                 else if (f == "mkv") a.AddRange(new[] { "--merge-output-format", "mkv", "--remux-video", "mkv" });
                 else if (f == "webm") a.AddRange(new[] { "--merge-output-format", "webm/mkv" });
             }
-            if (o.B("tags")) { a.Add("--embed-metadata"); if (!audio) a.Add("--embed-chapters"); }
+            if (o.B("tags")) { a.Add("--embed-metadata"); }
+            if (o.B("split") || o.B("tags") && !audio) a.Add("--embed-chapters");
             bool canCover = audio ? o.S("afmt") != "wav" && o.S("afmt") != "orig" : o.S("vfmt") == "mp4" || o.S("vfmt") == "mkv";
             if (o.B("cover") && canCover) a.Add("--embed-thumbnail");
             if (o.B("thumbfile")) a.Add("--write-thumbnail");
@@ -161,8 +195,8 @@ namespace DNCNow
 #if LINUX
             if (Files.Strict(work)) a.Add("--windows-filenames");   // 저장할 디스크가 Windows 이름만 받을 때 (USB 등)
 #endif
-            string tpl = Fmt.Names.FirstOrDefault(x => x.id == o.S("name")).tpl ?? Fmt.Names[0].tpl;
-            if (o.I("plindex") > 0) tpl = o.I("plindex").ToString("000") + " - " + tpl;
+            string tpl = name ?? Fmt.Names.FirstOrDefault(x => x.id == o.S("name")).tpl ?? Fmt.Names[0].tpl;
+            if (name == null && o.I("plindex") > 0) tpl = o.I("plindex").ToString("000") + " - " + tpl;
             if (o.B("multi")) tpl = "%(playlist_index|)s - " + tpl;
             a.Add("-o"); a.Add(tpl + ".%(ext)s");
             if (infoFile != null) { a.Add("--load-info-json"); a.Add(infoFile); }
@@ -176,10 +210,18 @@ namespace DNCNow
         public static List<string> Download(Opt o, Info inf, string url, string work, string target, Report rep, Action<string> detail, CancellationToken ct)
         {
             Tools.Need(Tool.YtDlp, Tool.Ffmpeg);
-            string info = Path.Combine(work, ".info.json");
+            using (var own = new Secret()) return Download(o, inf, url, work, own.Dir, target, rep, detail, ct);
+        }
+        static List<string> Download(Opt o, Info inf, string url, string work, string own, string target, Report rep, Action<string> detail, CancellationToken ct)
+        {
+            string info = Path.Combine(own, "info.json");
             File.WriteAllText(info, inf.Json, new UTF8Encoding(false));
+            string sub = null, name = o.S("rule").Length > 0 && !o.B("multi") ? Names.Template(o.S("rule"), inf, o, out sub) : null;
+            if (!string.IsNullOrEmpty(sub)) target = Path.Combine(target, sub);
+            string full = null; var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var done = new List<string>(); var err = new StringBuilder();
             double total = 0, before = 0, cur = 0; int parts = 1, part = 0; string fid = null;
+            Action<double> room = need => { double free = Files.Free(work); if (free >= 0 && need > free && full == null) { full = I18n.F("저장할 드라이브에 공간이 모자랍니다. {0} 가 필요한데 {1} 남았습니다.", Kit.Size(need), Kit.Size(free)); cts.Cancel(); } };
             Action<string> line = l =>
             {
                 if (l.StartsWith("DNCI|"))
@@ -189,11 +231,14 @@ namespace DNCNow
                     try { parts = Math.Max(1, (MiniJson.Arr(MiniJson.Parse(p[2])) ?? new List<object>()).Count); } catch { parts = 1; }
                     before = cur = 0; part = 0; fid = null;
                     detail?.Invoke(Describe(o, p[3], p[4], p[5], p[6]));
+                    // 다 받고 나서야 공간이 모자란 것을 알게 되지 않게 (영상과 소리를 합칠 때는 잠깐 두 배가 필요)
+                    if (total > 0) room(total * (parts > 1 ? 2 : 1) - Had(work));
                 }
                 else if (l.StartsWith("DNCD|"))
                 {
                     var p = l.Split('|');
                     double got = D(p[2]), tot = D(p[3]) > 0 ? D(p[3]) : D(p[4]);
+                    if (fid != p[7] && total <= 0 && tot > 0) room(tot - got);
                     if (fid != null && fid != p[7]) { before += cur; part++; }
                     fid = p[7]; cur = got > 0 ? got : cur;
                     double f = total > 0 && parts > 1 ? (before + cur) / Math.Max(total, before + cur) : tot > 0 ? (Math.Min(part, parts - 1) + got / tot) / parts : -1;
@@ -211,7 +256,8 @@ namespace DNCNow
             Func<bool, int> run = useInfo =>
             {
                 err.Clear(); lock (done) done.Clear();
-                return Proc.Run(Tools.Path_(Tool.YtDlp), Args(cur_o, work, useInfo ? info : null, url), work, line, l => { lock (err) if (err.Length < 60000) err.AppendLine(l); }, ct);
+                try { return Proc.Run(Tools.Path_(Tool.YtDlp), Args(cur_o, work, own, useInfo ? info : null, url, name), work, line, l => { lock (err) if (err.Length < 60000) err.AppendLine(l); }, cts.Token); }
+                catch (OperationCanceledException) when (full != null && !ct.IsCancellationRequested) { throw new UserError(full); }
             };
             int code = run(!o.B("multi"));
             // 읽어 둔 주소가 막혔으면 (403 등) 처음부터 한 번 더
@@ -247,10 +293,26 @@ namespace DNCNow
                     string cvd = Path.Combine(work, "cv"); Directory.CreateDirectory(cvd);
                     set[0] = Conv.Run(m, new Opt().Set("fmt", toFmt).Set("copy", true).Set("quality", 0).Set("kbps", o.B("audio") ? o.I("kbps") : 0), cvd, Path.Combine(cvd, "out"), rep, detail, ct);
                 }
-                outs.AddRange(Files.Publish(set, b, target));
+                var cut = o.B("split") && o.N("start") == null && o.N("end") == null ? Chapters(o, inf, main.Count > 1, set[0], b, work, target, rep, detail, ct) : null;
+                if (cut != null) outs.AddRange(cut);
+                if (cut == null || !o.B("splitonly")) outs.AddRange(Files.Publish(set, b, target));
             }
             return outs;
         }
+        /// <summary>받은 파일을 챕터마다 나눔 (챕터가 없으면 null: 통째로 둠)</summary>
+        static List<string> Chapters(Opt o, Info inf, bool many, string file, string name, string work, string target, Report rep, Action<string> detail, CancellationToken ct)
+        {
+            var m = Media.Probe(file, ct); var l = m.Chapters;
+            if (l.Count < 2 && !many && !o.B("sponsor"))   // 챕터를 담지 못하는 형식이면 사이트가 알려 준 것으로
+                l = (MiniJson.Arr(MiniJson.Get(inf.Raw, "chapters")) ?? new List<object>()).Select(MiniJson.Obj).Where(x => x != null).Select(x => new Part { Title = MiniJson.Str(x, "title") ?? "", Start = MiniJson.Num(x, 0, "start_time"), End = MiniJson.Num(x, 0, "end_time") }).ToList();
+            l = Cut.Tidy(l, m.Duration);
+            if (l.Count < 2) { detail?.Invoke(I18n.T("챕터가 없어 나누지 않음")); return null; }
+            var oc = new Opt().Set("fmt", "same").Set("copy", true).Set("album", inf.Title).Set("artist", inf.Who).Set("by", "chapters");
+            var r = Cut.Make(m, l, oc, Path.Combine(work, "cut"), rep, null, ct);
+            detail?.Invoke(I18n.F("{0}개로 나눔", r.Count));
+            return Files.PublishDir(r, Files.Safe(name, 100), target);
+        }
+        static double Had(string work) { try { return Directory.GetFiles(work).Where(f => !Path.GetFileName(f).StartsWith(".")).Sum(f => (double)new FileInfo(f).Length); } catch { return 0; } }
         static double D(string s) => double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v) ? v : 0;
         static string Describe(Opt o, string h, string v, string ac, string ext)
         {
